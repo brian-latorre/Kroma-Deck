@@ -1,0 +1,6 @@
+{
+  "name": "Kroma Deck",
+  "description": "Estudio interactivo de presentaciones de dos paneles con arquitectura determinista de 3 capas, lienzo 1920x1080, dibujo fluido y control progresivo de animaciones.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
