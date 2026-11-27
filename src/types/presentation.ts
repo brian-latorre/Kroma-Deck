@@ -59,6 +59,19 @@ export const ACTIVE_STROKE_STYLES: ActiveStrokeStyle[] = [
 ];
 
 export const DEFAULT_LAZY_SMOOTHING = 65;
+export const DEFAULT_PEN_OPACITY = 1;
+
+export type PenOpacityByStyle = Record<ActiveStrokeStyle, number>;
+
+export function createDefaultPenOpacityByStyle(): PenOpacityByStyle {
+  return {
+    'cal-1-one-euro': 1,
+    'cal-2-lazy-brush': 1,
+    thin: 1,
+    highlighter: 1,
+    dashed: 1,
+  };
+}
 
 export function normalizeActiveStrokeStyle(style: unknown): ActiveStrokeStyle {
   if (typeof style === 'string' && (ACTIVE_STROKE_STYLES as string[]).includes(style)) {
@@ -522,6 +535,8 @@ export interface Stroke {
   id: string;
   color: string;
   baseWidth: number;
+  /** Stroke opacity (0.1 .. 1.0). Defaults to 1.0 (100% solid). */
+  opacity?: number;
   style?: StrokeStyle;
   shape?: DrawingShape;
   /** Optional smoothing intensity (0..100) used by Calígrafo 2 (Lazy Brush) */

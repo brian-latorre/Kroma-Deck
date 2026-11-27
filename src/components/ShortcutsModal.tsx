@@ -241,7 +241,10 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
               • <strong className="font-mono text-neutral-700 dark:text-neutral-300">Esc</strong> siempre devuelve al Cursor desde cualquier herramienta de dibujo.
             </div>
             <div>
-              • <strong className="font-mono text-neutral-700 dark:text-neutral-300">Alt + Rueda</strong> ajusta el grosor del lápiz en pasos de 0.5 px.
+              • <strong className="font-mono text-neutral-700 dark:text-neutral-300">Alt + Rueda</strong> en modo cursor salta diapositiva al 100%; en modo lápiz ajusta el grosor en pasos de 0.5 px.
+            </div>
+            <div>
+              • <strong className="font-mono text-neutral-700 dark:text-neutral-300">Alt + Flechas</strong> salta directamente a la diapositiva anterior o siguiente al 100%.
             </div>
           </div>
         </div>

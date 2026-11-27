@@ -50,6 +50,7 @@ interface CanvasStageProps {
   activeTool?: DrawingTool;
   penColor?: string;
   penWidth?: number;
+  penOpacity?: number;
   penStyle?: StrokeStyle;
   penSmoothing?: number;
   drawingShape?: DrawingShape;
@@ -97,7 +98,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   laserDurationSec = 2,
   activeTool = 'none',
   penColor = '#F4F4F6',
-  penWidth = 8,
+  penWidth = 3.5,
+  penOpacity = 1,
   penStyle = 'cal-1-one-euro',
   penSmoothing = 65,
   drawingShape = 'freehand',
@@ -558,6 +560,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               activeTool={activeTool}
               penColor={penColor}
               penWidth={penWidth}
+              penOpacity={penOpacity}
               penStyle={penStyle}
               penSmoothing={penSmoothing}
               drawingShape={drawingShape}

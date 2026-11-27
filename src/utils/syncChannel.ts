@@ -103,6 +103,8 @@ export interface SyncStateSnapshot {
   liveLoopPhase: number;
   isInspectingKeyframe: boolean;
   laserDurationSec: LaserDurationSec;
+  penWidth: number;
+  penOpacity?: number;
   strokesBySlide: Record<string, Stroke[]>;
   whiteboardActive: boolean;
   whiteboardStrokes: Stroke[];
@@ -118,6 +120,7 @@ export interface SyncStateSnapshot {
  *   - NAV_SYNC: immediate slide/deck/theme/variant/identity/whiteboard navigation
  *   - DECK_SYNC: sent ONLY when slides/decks are edited by the user
  *   - STROKES_SYNC: lightweight bidirectional stroke sync (slide or whiteboard) on commit/erase/clear/undo/redo
+ *   - PEN_SYNC: lightweight bidirectional penWidth sync across PC Admin, ?view=present, and Mobile
  *   - ANIM_SYNC: throttled (33ms) progress sync without cloning decks
  *   - CAMERA_SYNC: throttled (33ms) during pan, immediate on release/zoom/reset
  *   - LIVE_STROKE_TICK: throttled (33ms) live stroke mutated directly on SVG DOM refs
@@ -219,6 +222,15 @@ export type SyncMessage =
       payload: {
         videoState: VideoPlaybackState;
         videoFullscreen: boolean;
+      };
+    }
+  | {
+      type: 'PEN_SYNC';
+      senderId: string;
+      _seq?: number;
+      payload: {
+        penWidth: number;
+        penOpacity?: number;
       };
     };
 

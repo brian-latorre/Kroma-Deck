@@ -75,6 +75,7 @@ export interface MobileAdminLayoutProps {
   activeTool: DrawingTool;
   penColor: string;
   penWidth: number;
+  penOpacity?: number;
   penStyle: StrokeStyle;
   defaultPenStyle: StrokeStyle;
   penSmoothing?: number;
@@ -99,6 +100,7 @@ export interface MobileAdminLayoutProps {
   onSelectTool: (tool: DrawingTool) => void;
   onSelectPenColor: (color: string) => void;
   onSelectPenWidth: (width: number) => void;
+  onSelectPenOpacity?: (opacity: number) => void;
   onSelectPenStyle: (style: StrokeStyle) => void;
   onSelectDrawingShape: (shape: DrawingShape) => void;
   onUndoDrawing: () => void;
@@ -132,7 +134,8 @@ const QUICK_FALLBACK_COLORS = [
   '#EC4899',
 ];
 
-const QUICK_WIDTHS = [3, 6, 10, 16];
+const QUICK_WIDTHS = [2, 3.5, 6, 12];
+const QUICK_OPACITIES = [0.35, 0.6, 0.85, 1];
 
 const SHAPE_OPTIONS: { id: DrawingShape; label: string; icon: React.ReactNode }[] = [
   { id: 'line', label: 'Línea', icon: <Slash className="w-4 h-4" /> },
@@ -165,6 +168,7 @@ export const MobileAdminLayout: React.FC<MobileAdminLayoutProps> = ({
   activeTool,
   penColor,
   penWidth,
+  penOpacity = 1,
   penStyle,
   defaultPenStyle,
   penSmoothing = 65,
@@ -189,6 +193,7 @@ export const MobileAdminLayout: React.FC<MobileAdminLayoutProps> = ({
   onSelectTool,
   onSelectPenColor,
   onSelectPenWidth,
+  onSelectPenOpacity,
   onSelectPenStyle,
   onSelectDrawingShape,
   onUndoDrawing,
@@ -427,6 +432,42 @@ export const MobileAdminLayout: React.FC<MobileAdminLayoutProps> = ({
           </div>
         </div>
 
+        {/* Opacity / tonality quick buttons + range */}
+        {onSelectPenOpacity && (
+          <div className="space-y-1.5 pt-1 border-t border-neutral-200 dark:border-neutral-800">
+            <div className="flex items-center justify-between text-[11px] font-mono text-neutral-600 dark:text-neutral-300">
+              <span>Tonalidad / Opacidad</span>
+              <span>{Math.round(penOpacity * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={10}
+              max={100}
+              step={5}
+              value={Math.round(penOpacity * 100)}
+              onChange={(e) => onSelectPenOpacity(Number(e.target.value) / 100)}
+              className="w-full accent-neutral-900 dark:accent-neutral-100 h-6 cursor-pointer"
+            />
+            <div className="grid grid-cols-4 gap-1">
+              {QUICK_OPACITIES.map((op) => {
+                const pct = Math.round(op * 100);
+                return (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => onSelectPenOpacity(op)}
+                    className={`h-8 rounded-md border text-[11px] font-mono cursor-pointer ${
+                      Math.abs(penOpacity - op) < 0.03 ? railBtnActive : railBtnIdle
+                    }`}
+                  >
+                    {pct}%
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Clear all strokes */}
         <div className="pt-1 border-t border-neutral-200 dark:border-neutral-800">
           <button
@@ -526,6 +567,7 @@ export const MobileAdminLayout: React.FC<MobileAdminLayoutProps> = ({
       activeTool={activeTool}
       penColor={penColor}
       penWidth={penWidth}
+      penOpacity={penOpacity}
       penStyle={penStyle}
       penSmoothing={penSmoothing}
       drawingShape={drawingShape}

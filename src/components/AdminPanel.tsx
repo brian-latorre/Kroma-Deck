@@ -126,6 +126,7 @@ interface AdminPanelProps {
   defaultDrawingTool: 'pen' | 'laser' | null;
   penColor: string;
   penWidth: number;
+  penOpacity: number;
   penStyle: StrokeStyle;
   favoritePenPrimary: ActiveStrokeStyle;
   favoritePenSecondary: ActiveStrokeStyle;
@@ -221,6 +222,7 @@ interface AdminPanelProps {
   onSetDefaultDrawingTool: (tool: 'pen' | 'laser') => void;
   onSelectPenColor: (color: string) => void;
   onSelectPenWidth: (width: number) => void;
+  onSelectPenOpacity: (opacity: number) => void;
   onSelectPenStyle: (style: ActiveStrokeStyle) => void;
   onSetFavoritePenPrimary: (style: ActiveStrokeStyle) => void;
   onSetFavoritePenSecondary: (style: ActiveStrokeStyle) => void;
@@ -337,6 +339,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   defaultDrawingTool,
   penColor,
   penWidth,
+  penOpacity,
   penStyle,
   favoritePenPrimary,
   favoritePenSecondary,
@@ -432,6 +435,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onSetDefaultDrawingTool,
   onSelectPenColor,
   onSelectPenWidth,
+  onSelectPenOpacity,
   onSelectPenStyle,
   onSetFavoritePenPrimary,
   onSetFavoritePenSecondary,
@@ -1206,6 +1210,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 activeTool={activeTool}
                 penColor={penColor}
                 penWidth={penWidth}
+                penOpacity={penOpacity}
                 penStyle={penStyle}
                 penSmoothing={penSmoothing}
                 drawingShape={drawingShape}
@@ -1621,6 +1626,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 onActivatePen={() => onSelectTool('pen')}
                 penColor={penColor}
                 penWidth={penWidth}
+                penOpacity={penOpacity}
                 penStyle={penStyle}
                 favoritePenPrimary={favoritePenPrimary}
                 favoritePenSecondary={favoritePenSecondary}
@@ -1630,6 +1636,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 shortcuts={shortcuts}
                 onSelectPenColor={onSelectPenColor}
                 onSelectPenWidth={onSelectPenWidth}
+                onSelectPenOpacity={onSelectPenOpacity}
                 onSelectPenStyle={onSelectPenStyle}
                 onSetFavoritePenPrimary={onSetFavoritePenPrimary}
                 onSetFavoritePenSecondary={onSetFavoritePenSecondary}

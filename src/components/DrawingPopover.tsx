@@ -30,6 +30,7 @@ interface DrawingPopoverProps {
   onActivatePen: () => void;
   penColor: string;
   penWidth: number;
+  penOpacity: number;
   penStyle: StrokeStyle;
   favoritePenPrimary: ActiveStrokeStyle;
   favoritePenSecondary: ActiveStrokeStyle;
@@ -39,6 +40,7 @@ interface DrawingPopoverProps {
   shortcuts?: ShortcutConfig;
   onSelectPenColor: (color: string) => void;
   onSelectPenWidth: (width: number) => void;
+  onSelectPenOpacity: (opacity: number) => void;
   onSelectPenStyle: (style: ActiveStrokeStyle) => void;
   onSetFavoritePenPrimary: (style: ActiveStrokeStyle) => void;
   onSetFavoritePenSecondary: (style: ActiveStrokeStyle) => void;
@@ -59,11 +61,12 @@ const PEN_STYLES: { id: ActiveStrokeStyle; label: string; shortLabel: string; hi
     hint: 'Perfeccionista',
   },
   { id: 'thin', label: 'Uniforme', shortLabel: 'Uniforme', hint: 'Grosor constante' },
-  { id: 'highlighter', label: 'Resaltador', shortLabel: 'Resalt.', hint: 'Tinta translúcida' },
+  { id: 'highlighter', label: 'Resaltador', shortLabel: 'Resalt.', hint: 'Trazo ancho' },
   { id: 'dashed', label: 'Discontinuo', shortLabel: 'Punteado', hint: 'Trazo punteado' },
 ];
 
-const QUICK_WIDTHS = [2.5, 5, 8.5, 13, 18];
+const QUICK_WIDTHS = [2, 3.5, 6, 10, 16];
+const QUICK_OPACITIES = [0.35, 0.6, 0.85, 1];
 
 const QUICK_COLOR_PRESETS: { label: string; value: string }[] = [
   { label: 'Blanco', value: '#FFFFFF' },
@@ -124,6 +127,7 @@ export const DrawingPopover: React.FC<DrawingPopoverProps> = ({
   onActivatePen,
   penColor,
   penWidth,
+  penOpacity,
   penStyle,
   favoritePenPrimary,
   favoritePenSecondary,
@@ -133,6 +137,7 @@ export const DrawingPopover: React.FC<DrawingPopoverProps> = ({
   shortcuts = DEFAULT_SHORTCUTS,
   onSelectPenColor,
   onSelectPenWidth,
+  onSelectPenOpacity,
   onSelectPenStyle,
   onSetFavoritePenPrimary,
   onSetFavoritePenSecondary,
@@ -657,6 +662,55 @@ export const DrawingPopover: React.FC<DrawingPopoverProps> = ({
                               : 'none',
                         }}
                       />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Stroke Opacity / Tonality Slider + Quick Presets (100% solid by default) */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+              <span>Tonalidad / Opacidad</span>
+              <span className="font-mono text-neutral-900 dark:text-neutral-100 tabular-nums">
+                {Math.round(penOpacity * 100)}%
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="range"
+                min={10}
+                max={100}
+                step={5}
+                value={Math.round(penOpacity * 100)}
+                onChange={(e) => {
+                  onSelectPenOpacity(Number(e.target.value) / 100);
+                  if (!isPenActive) onActivatePen();
+                }}
+                aria-label="Tonalidad u opacidad del lápiz"
+                className="flex-1 h-1.5 accent-neutral-900 dark:accent-neutral-100 cursor-pointer"
+              />
+              <div className="inline-flex items-center gap-0.5 shrink-0">
+                {QUICK_OPACITIES.map((op) => {
+                  const pct = Math.round(op * 100);
+                  const isActiveOp = Math.abs(penOpacity - op) < 0.03;
+                  return (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => {
+                        onSelectPenOpacity(op);
+                        if (!isPenActive) onActivatePen();
+                      }}
+                      className={
+                        isActiveOp
+                          ? 'h-5 px-1.5 rounded bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-950 text-[9px] font-mono font-semibold cursor-pointer'
+                          : 'h-5 px-1.5 rounded border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-[9px] font-mono cursor-pointer'
+                      }
+                      title={`Opacidad ${pct}%`}
+                    >
+                      {pct}%
                     </button>
                   );
                 })}

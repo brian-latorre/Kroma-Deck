@@ -40,6 +40,8 @@ import {
   LaserPoint,
   LaserStroke,
   ManimClipItem,
+  ACTIVE_STROKE_STYLES,
+  PenOpacityByStyle,
   PlaybackMode,
   ProjectIdentity,
   Scene3DConfig,
@@ -55,6 +57,7 @@ import {
   VideoPlaybackState,
   VideoSourceType,
   WhiteboardSheet,
+  createDefaultPenOpacityByStyle,
   normalizeActiveStrokeStyle,
 } from './types/presentation';
 import {
@@ -154,14 +157,22 @@ interface DefaultDrawPrefs {
   favoritePenPrimary: ActiveStrokeStyle;
   favoritePenSecondary: ActiveStrokeStyle;
   penSmoothing: number;
+  penOpacityByStyle: PenOpacityByStyle;
+}
+
+function clampPenOpacity(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return Math.max(0.1, Math.min(1, Math.round(value * 20) / 20));
 }
 
 function loadInitialDefaultDrawPrefs(): DefaultDrawPrefs {
+  const defaultOpacities = createDefaultPenOpacityByStyle();
   const fallback: DefaultDrawPrefs = {
     defaultTool: null,
     favoritePenPrimary: 'cal-1-one-euro',
     favoritePenSecondary: 'highlighter',
     penSmoothing: DEFAULT_LAZY_SMOOTHING,
+    penOpacityByStyle: defaultOpacities,
   };
   try {
     const raw = window.localStorage.getItem(DEFAULT_DRAW_PREFS_STORAGE_KEY);
@@ -182,7 +193,22 @@ function loadInitialDefaultDrawPrefs(): DefaultDrawPrefs {
       typeof parsed.penSmoothing === 'number' && Number.isFinite(parsed.penSmoothing)
         ? Math.max(10, Math.min(100, Math.round(parsed.penSmoothing)))
         : DEFAULT_LAZY_SMOOTHING;
-    return { defaultTool, favoritePenPrimary, favoritePenSecondary, penSmoothing };
+    const penOpacityByStyle = createDefaultPenOpacityByStyle();
+    if (parsed.penOpacityByStyle && typeof parsed.penOpacityByStyle === 'object') {
+      for (const styleKey of ACTIVE_STROKE_STYLES) {
+        const stored = (parsed.penOpacityByStyle as Record<string, unknown>)[styleKey];
+        if (typeof stored === 'number' && Number.isFinite(stored)) {
+          penOpacityByStyle[styleKey] = clampPenOpacity(stored);
+        }
+      }
+    }
+    return {
+      defaultTool,
+      favoritePenPrimary,
+      favoritePenSecondary,
+      penSmoothing,
+      penOpacityByStyle,
+    };
   } catch {
     return fallback;
   }
@@ -467,6 +493,31 @@ function getPrimaryVideoConfig(
   return null;
 }
 
+function buildNavSyncSignature(p: {
+  activeDeckId: string;
+  activeSlideIndex: number;
+  theme: ThemeMode;
+  variant: StyleVariant;
+  identity: ProjectIdentity;
+  laserDurationSec: LaserDurationSec;
+  whiteboardActive: boolean;
+}): string {
+  return `${p.activeDeckId}|${p.activeSlideIndex}|${p.theme}|${p.variant}|${p.identity}|${p.laserDurationSec}|${p.whiteboardActive ? '1' : '0'}`;
+}
+
+function buildAnimSyncSignature(p: {
+  animProgress: number;
+  targetProgress: number;
+  isInspectingKeyframe: boolean;
+  liveLoopPhase: number;
+}): string {
+  return `${Math.round(p.animProgress * 100)}|${Math.round(p.targetProgress * 100)}|${p.isInspectingKeyframe ? '1' : '0'}|${p.isInspectingKeyframe ? Math.round(p.liveLoopPhase * 100) : 0}`;
+}
+
+function buildVideoSyncSignature(vs: VideoPlaybackState, fullscreen: boolean): string {
+  return `${vs.isPlaying ? '1' : '0'}|${Math.round(vs.currentTime * 100)}|${Math.round(vs.duration * 100)}|${vs.fps}|${Math.round(vs.volume * 100)}|${vs.muted ? '1' : '0'}|${vs.playbackRate}|${vs.seekVersion}|${fullscreen ? '1' : '0'}`;
+}
+
 export default function App() {
   const viewMode: AppViewMode = useMemo(() => getAppViewMode(), []);
   const initialRef = useRef<PersistedSession | null>(null);
@@ -567,14 +618,31 @@ export default function App() {
   const lastLiveStrokeSyncRef = useRef<number>(0);
   const lastLaserHoverSyncRef = useRef<number>(0);
   const lastActiveLaserSyncRef = useRef<number>(0);
-  const hasMountedNavSyncRef = useRef<boolean>(false);
+  const lastSyncedNavSigRef = useRef<string>(
+    buildNavSyncSignature({
+      activeDeckId: init.activeDeckId,
+      activeSlideIndex: init.activeSlideIndex,
+      theme: init.theme,
+      variant: init.variant,
+      identity: init.identity,
+      laserDurationSec: init.laserDurationSec,
+      whiteboardActive: false,
+    })
+  );
   const lastSyncedDecksRef = useRef<Deck[]>(init.decks);
   const hasMountedAnimSyncRef = useRef<boolean>(false);
-  const hasMountedVideoSyncRef = useRef<boolean>(false);
-  const suppressNavEchoRef = useRef<boolean>(false);
-  const suppressDeckEchoRef = useRef<boolean>(false);
-  const suppressAnimEchoRef = useRef<boolean>(false);
-  const suppressVideoEchoRef = useRef<boolean>(false);
+  const lastSyncedAnimSigRef = useRef<string>(
+    buildAnimSyncSignature({
+      animProgress: 0,
+      targetProgress: 100,
+      isInspectingKeyframe: false,
+      liveLoopPhase: 0,
+    })
+  );
+  const lastSyncedVideoSigRef = useRef<string>(
+    buildVideoSyncSignature(DEFAULT_VIDEO_STATE, false)
+  );
+  const lastSyncedPenWidthRef = useRef<number>(3.5);
   const hasLocalSavedSessionRef = useRef<boolean>(hasLocalSavedSession());
   const localSessionUpdatedAtRef = useRef<number>(init.updatedAt ?? 0);
   const [diskHydrated, setDiskHydrated] = useState<boolean>(viewMode === 'present');
@@ -1185,10 +1253,24 @@ export default function App() {
   const [penColor, setPenColor] = useState<string>(() =>
     init.theme === 'dark' ? DEFAULT_DARK_PEN_COLOR : DEFAULT_LIGHT_PEN_COLOR
   );
-  const [penWidth, setPenWidth] = useState<number>(8.5);
+  const [penWidth, setPenWidth] = useState<number>(3.5);
+  const [penOpacityByStyle, setPenOpacityByStyle] = useState<PenOpacityByStyle>(
+    initialDrawPrefs.penOpacityByStyle
+  );
   const [penStyle, setPenStyle] = useState<ActiveStrokeStyle>(
     initialDrawPrefs.favoritePenPrimary
   );
+  const penOpacity = penOpacityByStyle[penStyle] ?? 1;
+  const lastSyncedPenOpacityRef = useRef<number>(penOpacity);
+  const handleSelectPenOpacity = useCallback((nextOpacity: number) => {
+    const clamped = clampPenOpacity(nextOpacity);
+    const activeStyle = penStyleRef.current;
+    setPenOpacityByStyle((prev) =>
+      Math.abs((prev[activeStyle] ?? 1) - clamped) < 0.001
+        ? prev
+        : { ...prev, [activeStyle]: clamped }
+    );
+  }, []);
   const [drawingShape, setDrawingShape] = useState<DrawingShape>('freehand');
   const [favoriteColors, setFavoriteColors] = useState<string[]>(loadInitialFavoriteColors);
   const [strokesBySlide, setStrokesBySlide] = useState<Record<string, Stroke[]>>({});
@@ -1308,8 +1390,16 @@ export default function App() {
               ? disk.laserDurationSec
               : 2;
 
-          suppressDeckEchoRef.current = true;
-          suppressNavEchoRef.current = true;
+          lastSyncedDecksRef.current = hydratedDecks;
+          lastSyncedNavSigRef.current = buildNavSyncSignature({
+            activeDeckId: activeD.id,
+            activeSlideIndex: safeIdx,
+            theme: nextTheme,
+            variant: nextVariant,
+            identity: nextIdentity,
+            laserDurationSec: nextLaser,
+            whiteboardActive: whiteboardActiveRef.current,
+          });
           suppressDiskSaveRef.current = true;
           localSessionUpdatedAtRef.current = diskTs;
           hasLocalSavedSessionRef.current = true;
@@ -1520,12 +1610,20 @@ export default function App() {
         favoritePenPrimary,
         favoritePenSecondary,
         penSmoothing,
+        penOpacityByStyle,
       };
       window.localStorage.setItem(DEFAULT_DRAW_PREFS_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota errors safely
     }
-  }, [viewMode, defaultDrawingTool, favoritePenPrimary, favoritePenSecondary, penSmoothing]);
+  }, [
+    viewMode,
+    defaultDrawingTool,
+    favoritePenPrimary,
+    favoritePenSecondary,
+    penSmoothing,
+    penOpacityByStyle,
+  ]);
 
   useEffect(() => {
     if (viewMode === 'present' || !diskHydrated) return;
@@ -2052,23 +2150,30 @@ export default function App() {
     clearTransientLaser();
     const nextActive = !whiteboardActiveRef.current;
     if (nextActive) {
-      const slideId = currentSlideRef.current.id;
-      const existing = whiteboardsBySlideRef.current[slideId] ?? [];
-      if (existing.length === 0) {
-        const freshSheet = createWhiteboardSheet(whiteboardAutoSaveRef.current);
-        setWhiteboardsBySlide((prev) => ({
-          ...prev,
-          [slideId]: [freshSheet],
-        }));
-        setWhiteboardPageIndexBySlide((prev) => ({ ...prev, [slideId]: 0 }));
-        broadcastStrokesSync(slideId, [], true);
-      } else {
-        const rawIdx = whiteboardPageIndexBySlideRef.current[slideId] ?? 0;
-        const idx = Math.max(0, Math.min(existing.length - 1, rawIdx));
-        broadcastStrokesSync(slideId, existing[idx]?.strokes ?? [], true);
+      if (viewMode !== 'present') {
+        const slideId = currentSlideRef.current.id;
+        const existing = whiteboardsBySlideRef.current[slideId] ?? [];
+        if (existing.length === 0) {
+          const freshSheet = createWhiteboardSheet(whiteboardAutoSaveRef.current);
+          setWhiteboardsBySlide((prev) => ({
+            ...prev,
+            [slideId]: [freshSheet],
+          }));
+          setWhiteboardPageIndexBySlide((prev) => ({ ...prev, [slideId]: 0 }));
+          if (isLocalhostOrigin()) {
+            broadcastStrokesSync(slideId, [], true);
+          }
+        } else {
+          const rawIdx = whiteboardPageIndexBySlideRef.current[slideId] ?? 0;
+          const idx = Math.max(0, Math.min(existing.length - 1, rawIdx));
+          const sheetStrokes = existing[idx]?.strokes ?? [];
+          if (sheetStrokes.length > 0 || isLocalhostOrigin()) {
+            broadcastStrokesSync(slideId, sheetStrokes, true);
+          }
+        }
+        setEditModeOpen(false);
+        setFullscreenEditMode(false);
       }
-      setEditModeOpen(false);
-      setFullscreenEditMode(false);
       if (activeToolRef.current === 'none') {
         const autoTool: DrawingTool = defaultDrawingTool ?? 'pen';
         setActiveTool(autoTool);
@@ -2078,7 +2183,7 @@ export default function App() {
       }
     }
     setWhiteboardActive(nextActive);
-  }, [clearTransientLaser, defaultDrawingTool, favoritePenPrimary, broadcastStrokesSync]);
+  }, [viewMode, clearTransientLaser, defaultDrawingTool, favoritePenPrimary, broadcastStrokesSync]);
 
   const handleAddWhiteboardPage = useCallback(() => {
     clearTransientLaser();
@@ -2205,6 +2310,10 @@ export default function App() {
       if (whiteboardActiveRef.current) {
         setWhiteboardActive(false);
       }
+      if (viewMode === 'present') {
+        slaveWhiteboardStrokesRef.current = [];
+        setSlaveWhiteboardStrokes([]);
+      }
       setActiveSlideIndex(clamped);
 
       // Always resolve per-slide overrides -> active deck persisted defaults (never revert!)
@@ -2227,10 +2336,10 @@ export default function App() {
         startSlidePlayback(targetSlide, entryMode);
       }
     },
-    [activeDeck, applyThemeWithInk, clearTransientLaser, handleCameraChange, startSlidePlayback]
+    [activeDeck, applyThemeWithInk, clearTransientLaser, handleCameraChange, startSlidePlayback, viewMode]
   );
 
-  // Direct slide jump (Ctrl+Arrow / Ctrl+Wheel): bypasses intermediate steps and ALWAYS lands at 100%
+  // Direct slide jump (Alt+Arrow / Alt+Wheel in cursor mode): bypasses intermediate steps and ALWAYS lands at 100%
   const handleJumpSlide = useCallback(
     (delta: -1 | 1) => {
       const nextIdx = safeIndex + delta;
@@ -2577,6 +2686,10 @@ export default function App() {
             return;
           }
         }
+      }
+
+      // Direct slide jump to 100%: Alt + Arrows (or Alt + PageUp/PageDown)
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
         if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown') {
           e.preventDefault();
           handleJumpSlide(1);
@@ -2599,7 +2712,7 @@ export default function App() {
           handleResetCamera();
           return;
         }
-        if (lower === sc.whiteboard && viewMode !== 'present') {
+        if (lower === sc.whiteboard) {
           e.preventDefault();
           handleToggleWhiteboard();
           return;
@@ -2795,7 +2908,7 @@ export default function App() {
       const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
       if (Math.abs(delta) < 1) return;
 
-      // Alt + Wheel adjusts pen width (±0.5px), handled globally in capture phase
+      // Alt + Wheel is handled globally in capture phase (slide jump in cursor mode, pen width in pen mode)
       if (e.altKey) {
         e.preventDefault();
         return;
@@ -2835,42 +2948,46 @@ export default function App() {
     [handleNext, handlePrev, scrubToTarget]
   );
 
-  // Global non-passive Alt+Wheel (pen width ±0.5px in Admin & Presentation)
-  // and Ctrl+Wheel interceptor (preventing browser page zoom and blocking slide jump while zoomed).
+  // Global non-passive Alt+Wheel (pen width ±0.5px in pen mode; direct 100% slide jump in cursor mode)
+  // and Ctrl+Wheel interceptor (preventing native browser page zoom outside CanvasStage).
   useEffect(() => {
     const anyModalOpen =
       quickIndexOpen || jsonModalState.open || libraryOpen || experimentsOpen || exportModal.open;
 
-    const onAltPenWidthWheel = (e: WheelEvent) => {
+    const onAltWheel = (e: WheelEvent) => {
       if (anyModalOpen) return;
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
         const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
         e.preventDefault();
         e.stopPropagation();
         if (Math.abs(delta) < 0.5) return;
-        const step = delta < 0 ? 0.5 : -0.5;
-        setPenWidth((prev) => Math.max(0.5, Math.min(40, Math.round((prev + step) * 2) / 2)));
+
+        if (activeToolRef.current === 'pen') {
+          const step = delta < 0 ? 0.5 : -0.5;
+          setPenWidth((prev) => Math.max(0.5, Math.min(40, Math.round((prev + step) * 2) / 2)));
+          return;
+        }
+
+        if (activeToolRef.current === 'none') {
+          const now = performance.now();
+          if (now - lastWheelNavRef.current < 260) return;
+          lastWheelNavRef.current = now;
+          handleJumpSlide(delta > 0 ? 1 : -1);
+        }
       }
     };
 
     const onGlobalWheel = (e: WheelEvent) => {
       if (anyModalOpen || e.defaultPrevented) return;
       if (e.ctrlKey || e.metaKey) {
-        const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
         e.preventDefault();
-        if (Math.abs(delta) < 1) return;
-        if (cameraRef.current.zoom > 1.0005) return;
-        const now = performance.now();
-        if (now - lastWheelNavRef.current < 220) return;
-        lastWheelNavRef.current = now;
-        handleJumpSlide(delta > 0 ? 1 : -1);
       }
     };
 
-    window.addEventListener('wheel', onAltPenWidthWheel, { passive: false, capture: true });
+    window.addEventListener('wheel', onAltWheel, { passive: false, capture: true });
     window.addEventListener('wheel', onGlobalWheel, { passive: false });
     return () => {
-      window.removeEventListener('wheel', onAltPenWidthWheel, { capture: true });
+      window.removeEventListener('wheel', onAltWheel, { capture: true });
       window.removeEventListener('wheel', onGlobalWheel);
     };
   }, [
@@ -4625,6 +4742,8 @@ export default function App() {
     liveLoopPhase,
     isInspectingKeyframe,
     laserDurationSec,
+    penWidth,
+    penOpacity,
     strokesBySlide,
     whiteboardActive,
     whiteboardStrokes,
@@ -4645,6 +4764,8 @@ export default function App() {
     liveLoopPhase,
     isInspectingKeyframe,
     laserDurationSec,
+    penWidth,
+    penOpacity,
     strokesBySlide,
     whiteboardActive,
     whiteboardStrokes,
@@ -4702,10 +4823,34 @@ export default function App() {
     const applyIncomingStateSnapshot = (s: SyncStateSnapshot, isPeerAdmin: boolean) => {
       stopAnimLoop();
       liveBus.clearTransients();
-      suppressDeckEchoRef.current = true;
-      suppressNavEchoRef.current = true;
-      suppressAnimEchoRef.current = true;
-      suppressVideoEchoRef.current = true;
+      lastSyncedDecksRef.current = s.decks;
+      lastSyncedNavSigRef.current = buildNavSyncSignature({
+        activeDeckId: s.activeDeckId,
+        activeSlideIndex: s.activeSlideIndex,
+        theme: s.theme,
+        variant: s.variant,
+        identity: s.identity,
+        laserDurationSec: s.laserDurationSec,
+        whiteboardActive: Boolean(s.whiteboardActive),
+      });
+      lastSyncedAnimSigRef.current = buildAnimSyncSignature({
+        animProgress: s.animProgress,
+        targetProgress: s.targetProgress,
+        isInspectingKeyframe: s.isInspectingKeyframe,
+        liveLoopPhase: s.liveLoopPhase,
+      });
+      lastSyncedVideoSigRef.current = buildVideoSyncSignature(s.videoState, s.videoFullscreen);
+      if (typeof s.penWidth === 'number' && Number.isFinite(s.penWidth)) {
+        const clampedWidth = Math.max(0.5, Math.min(40, Math.round(s.penWidth * 2) / 2));
+        lastSyncedPenWidthRef.current = clampedWidth;
+        setPenWidth(clampedWidth);
+      }
+      if (typeof s.penOpacity === 'number' && Number.isFinite(s.penOpacity)) {
+        const clampedOp = clampPenOpacity(s.penOpacity);
+        lastSyncedPenOpacityRef.current = clampedOp;
+        const activeStyle = penStyleRef.current;
+        setPenOpacityByStyle((prev) => ({ ...prev, [activeStyle]: clampedOp }));
+      }
       setDecks(s.decks);
       setActiveDeckId(s.activeDeckId);
       setActiveSlideIndex(s.activeSlideIndex);
@@ -4745,7 +4890,7 @@ export default function App() {
       if (!msg || msg.senderId === senderIdRef.current) return;
 
       // Master (Admin / Split): respond to REQUEST_STATE, and cleanly accept bidirectional
-      // updates from ?view=present or remote LAN Admin with echo-suppression flags.
+      // updates from ?view=present or remote LAN Admin with signature-based echo suppression.
       if (viewMode !== 'present') {
         if (msg.type === 'REQUEST_STATE') {
           // Only localhost (primary PC) or unlocked admins broadcast state snapshots
@@ -4793,6 +4938,22 @@ export default function App() {
           }
           return;
         }
+        if (msg.type === 'PEN_SYNC') {
+          const rawW = msg.payload.penWidth;
+          if (typeof rawW === 'number' && Number.isFinite(rawW)) {
+            const clampedWidth = Math.max(0.5, Math.min(40, Math.round(rawW * 2) / 2));
+            lastSyncedPenWidthRef.current = clampedWidth;
+            setPenWidth(clampedWidth);
+          }
+          const rawOp = msg.payload.penOpacity;
+          if (typeof rawOp === 'number' && Number.isFinite(rawOp)) {
+            const clampedOp = clampPenOpacity(rawOp);
+            lastSyncedPenOpacityRef.current = clampedOp;
+            const activeStyle = penStyleRef.current;
+            setPenOpacityByStyle((prev) => ({ ...prev, [activeStyle]: clampedOp }));
+          }
+          return;
+        }
         if (msg.type === 'CAMERA_SYNC') {
           const nextCam = clampCamera({
             zoom: msg.payload.zoom,
@@ -4813,10 +4974,20 @@ export default function App() {
         }
         if (msg.type === 'NAV_SYNC') {
           const p = msg.payload;
+          const nextWbActive = Boolean(p.whiteboardActive);
+          const wbJustEnabled = nextWbActive && !whiteboardActiveRef.current;
           const slideChanged =
             p.activeDeckId !== activeDeckIdRef.current ||
             p.activeSlideIndex !== activeSlideIndexRef.current;
-          suppressNavEchoRef.current = true;
+          lastSyncedNavSigRef.current = buildNavSyncSignature({
+            activeDeckId: p.activeDeckId,
+            activeSlideIndex: p.activeSlideIndex,
+            theme: p.theme,
+            variant: p.variant,
+            identity: p.identity,
+            laserDurationSec: p.laserDurationSec,
+            whiteboardActive: nextWbActive,
+          });
           liveBus.clearTransients();
           setActiveDeckId(p.activeDeckId);
           setActiveSlideIndex(p.activeSlideIndex);
@@ -4824,7 +4995,33 @@ export default function App() {
           setVariant(p.variant);
           setIdentity(p.identity);
           setLaserDurationSec(p.laserDurationSec);
-          setWhiteboardActive(Boolean(p.whiteboardActive));
+          setWhiteboardActive(nextWbActive);
+          if (wbJustEnabled) {
+            const targetDeck =
+              decksRef.current.find((d) => d.id === p.activeDeckId) ?? decksRef.current[0];
+            const targetSlideId =
+              targetDeck?.slides[p.activeSlideIndex]?.id ?? currentSlideRef.current.id;
+            const existing = whiteboardsBySlideRef.current[targetSlideId] ?? [];
+            if (existing.length === 0) {
+              const freshSheet = createWhiteboardSheet(whiteboardAutoSaveRef.current);
+              setWhiteboardsBySlide((prev) => ({
+                ...prev,
+                [targetSlideId]: [freshSheet],
+              }));
+              setWhiteboardPageIndexBySlide((prev) => ({ ...prev, [targetSlideId]: 0 }));
+            } else if (isLocalhostOrigin()) {
+              const rawIdx = whiteboardPageIndexBySlideRef.current[targetSlideId] ?? 0;
+              const idx = Math.max(0, Math.min(existing.length - 1, rawIdx));
+              const existingStrokes = existing[idx]?.strokes ?? [];
+              if (existingStrokes.length > 0) {
+                transport.postMessage({
+                  type: 'STROKES_SYNC',
+                  senderId: senderIdRef.current,
+                  payload: { slideId: targetSlideId, strokes: existingStrokes, whiteboard: true },
+                } satisfies SyncMessage);
+              }
+            }
+          }
           if (slideChanged) {
             cameraRef.current = DEFAULT_CAMERA;
             setCamera(DEFAULT_CAMERA);
@@ -4833,7 +5030,7 @@ export default function App() {
           return;
         }
         if (msg.type === 'DECK_SYNC') {
-          suppressDeckEchoRef.current = true;
+          lastSyncedDecksRef.current = msg.payload.decks;
           setDecks(msg.payload.decks);
           setStrokesBySlide(msg.payload.strokesBySlide);
           if (Array.isArray(msg.payload.whiteboardStrokes)) {
@@ -4845,7 +5042,12 @@ export default function App() {
           return;
         }
         if (msg.type === 'ANIM_SYNC') {
-          suppressAnimEchoRef.current = true;
+          lastSyncedAnimSigRef.current = buildAnimSyncSignature({
+            animProgress: msg.payload.animProgress,
+            targetProgress: msg.payload.targetProgress,
+            isInspectingKeyframe: msg.payload.isInspectingKeyframe,
+            liveLoopPhase: msg.payload.liveLoopPhase,
+          });
           stopAnimLoop();
           animCurrentRef.current = msg.payload.animProgress;
           animTargetRef.current = msg.payload.targetProgress;
@@ -4859,7 +5061,10 @@ export default function App() {
           return;
         }
         if (msg.type === 'VIDEO_SYNC') {
-          suppressVideoEchoRef.current = true;
+          lastSyncedVideoSigRef.current = buildVideoSyncSignature(
+            msg.payload.videoState,
+            msg.payload.videoFullscreen
+          );
           setVideoState(msg.payload.videoState);
           setVideoFullscreen(msg.payload.videoFullscreen);
           return;
@@ -4867,15 +5072,24 @@ export default function App() {
         return;
       }
 
-      // ?view=present: accepts separated channels with echo suppression for bidirectional nav & strokes
+      // ?view=present: accepts separated channels with signature-based echo suppression
       if (msg.type === 'STATE_SNAPSHOT') {
         applyIncomingStateSnapshot(msg.payload, false);
       } else if (msg.type === 'NAV_SYNC') {
         const p = msg.payload;
+        const nextWbActive = Boolean(p.whiteboardActive);
         const slideChanged =
           p.activeDeckId !== activeDeckIdRef.current ||
           p.activeSlideIndex !== activeSlideIndexRef.current;
-        suppressNavEchoRef.current = true;
+        lastSyncedNavSigRef.current = buildNavSyncSignature({
+          activeDeckId: p.activeDeckId,
+          activeSlideIndex: p.activeSlideIndex,
+          theme: p.theme,
+          variant: p.variant,
+          identity: p.identity,
+          laserDurationSec: p.laserDurationSec,
+          whiteboardActive: nextWbActive,
+        });
         liveBus.clearTransients();
         setActiveDeckId(p.activeDeckId);
         setActiveSlideIndex(p.activeSlideIndex);
@@ -4883,14 +5097,16 @@ export default function App() {
         setVariant(p.variant);
         setIdentity(p.identity);
         setLaserDurationSec(p.laserDurationSec);
-        setWhiteboardActive(Boolean(p.whiteboardActive));
+        setWhiteboardActive(nextWbActive);
         if (slideChanged) {
+          slaveWhiteboardStrokesRef.current = [];
+          setSlaveWhiteboardStrokes([]);
           cameraRef.current = DEFAULT_CAMERA;
           setCamera(DEFAULT_CAMERA);
           setCameraSmooth(true);
         }
       } else if (msg.type === 'DECK_SYNC') {
-        suppressDeckEchoRef.current = true;
+        lastSyncedDecksRef.current = msg.payload.decks;
         setDecks(msg.payload.decks);
         setStrokesBySlide(msg.payload.strokesBySlide);
         const wb = msg.payload.whiteboardStrokes ?? [];
@@ -4906,8 +5122,27 @@ export default function App() {
             [msg.payload.slideId]: msg.payload.strokes,
           }));
         }
+      } else if (msg.type === 'PEN_SYNC') {
+        const rawW = msg.payload.penWidth;
+        if (typeof rawW === 'number' && Number.isFinite(rawW)) {
+          const clampedWidth = Math.max(0.5, Math.min(40, Math.round(rawW * 2) / 2));
+          lastSyncedPenWidthRef.current = clampedWidth;
+          setPenWidth(clampedWidth);
+        }
+        const rawOp = msg.payload.penOpacity;
+        if (typeof rawOp === 'number' && Number.isFinite(rawOp)) {
+          const clampedOp = clampPenOpacity(rawOp);
+          lastSyncedPenOpacityRef.current = clampedOp;
+          const activeStyle = penStyleRef.current;
+          setPenOpacityByStyle((prev) => ({ ...prev, [activeStyle]: clampedOp }));
+        }
       } else if (msg.type === 'ANIM_SYNC') {
-        suppressAnimEchoRef.current = true;
+        lastSyncedAnimSigRef.current = buildAnimSyncSignature({
+          animProgress: msg.payload.animProgress,
+          targetProgress: msg.payload.targetProgress,
+          isInspectingKeyframe: msg.payload.isInspectingKeyframe,
+          liveLoopPhase: msg.payload.liveLoopPhase,
+        });
         stopAnimLoop();
         animCurrentRef.current = msg.payload.animProgress;
         animTargetRef.current = msg.payload.targetProgress;
@@ -4945,7 +5180,10 @@ export default function App() {
           liveBus.addPersistentLaser(msg.payload.committedLaser);
         }
       } else if (msg.type === 'VIDEO_SYNC') {
-        suppressVideoEchoRef.current = true;
+        lastSyncedVideoSigRef.current = buildVideoSyncSignature(
+          msg.payload.videoState,
+          msg.payload.videoFullscreen
+        );
         setVideoState(msg.payload.videoState);
         setVideoFullscreen(msg.payload.videoFullscreen);
       }
@@ -4966,29 +5204,25 @@ export default function App() {
     };
   }, [viewMode, stopAnimLoop, liveBus]);
 
-  // 1. NAV_SYNC (immediate, bidirectional with echo suppression): slide, deck, 3 layers, laser, whiteboardActive
+  // 1. NAV_SYNC (immediate, bidirectional with signature-based echo suppression)
   useEffect(() => {
     if (!syncChannelRef.current) return;
-    if (!hasMountedNavSyncRef.current) {
-      hasMountedNavSyncRef.current = true;
-      return;
-    }
-    if (suppressNavEchoRef.current) {
-      suppressNavEchoRef.current = false;
-      return;
-    }
+    const payload = {
+      activeDeckId: activeDeck.id,
+      activeSlideIndex: safeIndex,
+      theme,
+      variant,
+      identity,
+      laserDurationSec,
+      whiteboardActive,
+    };
+    const nextSig = buildNavSyncSignature(payload);
+    if (nextSig === lastSyncedNavSigRef.current) return;
+    lastSyncedNavSigRef.current = nextSig;
     safePostSyncMessage({
       type: 'NAV_SYNC',
       senderId: senderIdRef.current,
-      payload: {
-        activeDeckId: activeDeck.id,
-        activeSlideIndex: safeIndex,
-        theme,
-        variant,
-        identity,
-        laserDurationSec,
-        whiteboardActive,
-      },
+      payload,
     });
   }, [
     viewMode,
@@ -5002,7 +5236,7 @@ export default function App() {
     safePostSyncMessage,
   ]);
 
-  // 2. DECK_SYNC: emitted ONLY after disk hydration when decks themselves are edited (never on initial default mount or per-stroke)
+  // 2. DECK_SYNC: emitted ONLY after disk hydration when decks reference actually changes locally
   useEffect(() => {
     if (viewMode === 'present' || !syncChannelRef.current) return;
     if (!diskHydrated) {
@@ -5011,10 +5245,6 @@ export default function App() {
     }
     if (decks === lastSyncedDecksRef.current) return;
     lastSyncedDecksRef.current = decks;
-    if (suppressDeckEchoRef.current) {
-      suppressDeckEchoRef.current = false;
-      return;
-    }
     safePostSyncMessage({
       type: 'DECK_SYNC',
       senderId: senderIdRef.current,
@@ -5026,17 +5256,22 @@ export default function App() {
     });
   }, [viewMode, diskHydrated, decks, safePostSyncMessage]);
 
-  // 3. ANIM_SYNC (33ms throttle, bidirectional with echo suppression, zero deck cloning)
+  // 3. ANIM_SYNC (33ms throttle, bidirectional with signature-based echo suppression)
   useEffect(() => {
     if (!syncChannelRef.current) return;
+    const nextPayload = {
+      animProgress,
+      targetProgress,
+      liveLoopPhase: angleRef.current,
+      isInspectingKeyframe,
+    };
+    const nextSig = buildAnimSyncSignature(nextPayload);
     if (!hasMountedAnimSyncRef.current) {
       hasMountedAnimSyncRef.current = true;
+      lastSyncedAnimSigRef.current = nextSig;
       return;
     }
-    if (suppressAnimEchoRef.current) {
-      suppressAnimEchoRef.current = false;
-      return;
-    }
+    if (nextSig === lastSyncedAnimSigRef.current) return;
     const now = performance.now();
     const isSettled =
       animProgress === 0 || animProgress === 100 || animProgress === targetProgress;
@@ -5044,35 +5279,41 @@ export default function App() {
       return;
     }
     lastAnimSyncRef.current = now;
+    lastSyncedAnimSigRef.current = nextSig;
     safePostSyncMessage({
       type: 'ANIM_SYNC',
       senderId: senderIdRef.current,
-      payload: {
-        animProgress,
-        targetProgress,
-        liveLoopPhase: angleRef.current,
-        isInspectingKeyframe,
-      },
+      payload: nextPayload,
     });
   }, [viewMode, animProgress, targetProgress, isInspectingKeyframe, safePostSyncMessage]);
 
-  // 4. VIDEO_SYNC: synchronized clean video playback state
+  // 4. VIDEO_SYNC: synchronized clean video playback state with signature-based echo suppression
   useEffect(() => {
     if (viewMode === 'present' || !syncChannelRef.current) return;
-    if (!hasMountedVideoSyncRef.current) {
-      hasMountedVideoSyncRef.current = true;
-      return;
-    }
-    if (suppressVideoEchoRef.current) {
-      suppressVideoEchoRef.current = false;
-      return;
-    }
+    const nextSig = buildVideoSyncSignature(videoState, videoFullscreen);
+    if (nextSig === lastSyncedVideoSigRef.current) return;
+    lastSyncedVideoSigRef.current = nextSig;
     safePostSyncMessage({
       type: 'VIDEO_SYNC',
       senderId: senderIdRef.current,
       payload: { videoState, videoFullscreen },
     });
   }, [viewMode, videoState, videoFullscreen, safePostSyncMessage]);
+
+  // 5. PEN_SYNC: bidirectional penWidth & penOpacity sync across PC Admin, ?view=present, and Mobile
+  useEffect(() => {
+    if (!syncChannelRef.current) return;
+    const widthChanged = Math.abs(penWidth - lastSyncedPenWidthRef.current) >= 0.001;
+    const opacityChanged = Math.abs(penOpacity - lastSyncedPenOpacityRef.current) >= 0.001;
+    if (!widthChanged && !opacityChanged) return;
+    lastSyncedPenWidthRef.current = penWidth;
+    lastSyncedPenOpacityRef.current = penOpacity;
+    safePostSyncMessage({
+      type: 'PEN_SYNC',
+      senderId: senderIdRef.current,
+      payload: { penWidth, penOpacity },
+    });
+  }, [penWidth, penOpacity, safePostSyncMessage]);
 
   const handleOpenPresentWindow = useCallback(() => {
     const url = new URL(window.location.href);
@@ -5144,6 +5385,7 @@ export default function App() {
             activeTool={activeTool}
             penColor={penColor}
             penWidth={penWidth}
+            penOpacity={penOpacity}
             penStyle={penStyle}
             penSmoothing={penSmoothing}
             drawingShape={drawingShape}
@@ -5465,6 +5707,7 @@ export default function App() {
                     activeTool={activeTool}
                     penColor={penColor}
                     penWidth={penWidth}
+                    penOpacity={penOpacity}
                     penStyle={penStyle}
                     defaultPenStyle={favoritePenPrimary}
                     penSmoothing={penSmoothing}
@@ -5489,6 +5732,7 @@ export default function App() {
                     onSelectTool={handleSelectTool}
                     onSelectPenColor={setPenColor}
                     onSelectPenWidth={setPenWidth}
+                    onSelectPenOpacity={handleSelectPenOpacity}
                     onSelectPenStyle={handleSelectPenStyle}
                     onSelectDrawingShape={setDrawingShape}
                     onUndoDrawing={handleUndoDrawing}
@@ -5560,6 +5804,7 @@ export default function App() {
                   defaultToast={defaultToast}
                   penColor={penColor}
                   penWidth={penWidth}
+                  penOpacity={penOpacity}
                   penStyle={penStyle}
                   drawingShape={drawingShape}
                   favoriteColors={favoriteColors}
@@ -5661,6 +5906,7 @@ export default function App() {
                   onChangePenSmoothing={setPenSmoothing}
                   onSelectPenColor={setPenColor}
                   onSelectPenWidth={setPenWidth}
+                  onSelectPenOpacity={handleSelectPenOpacity}
                   onSelectPenStyle={handleSelectPenStyle}
                   onSelectDrawingShape={setDrawingShape}
                   onAddFavoriteColor={handleAddFavoriteColor}
@@ -5729,6 +5975,7 @@ export default function App() {
                   activeTool={activeTool}
                   penColor={penColor}
                   penWidth={penWidth}
+                  penOpacity={penOpacity}
                   penStyle={penStyle}
                   penSmoothing={penSmoothing}
                   drawingShape={drawingShape}

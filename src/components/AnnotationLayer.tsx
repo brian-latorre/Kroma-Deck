@@ -36,6 +36,7 @@ interface AnnotationLayerProps {
   activeTool: DrawingTool;
   penColor: string;
   penWidth: number;
+  penOpacity?: number;
   penStyle?: StrokeStyle;
   penSmoothing?: number;
   drawingShape?: DrawingShape;
@@ -53,11 +54,32 @@ function getDashArray(style: StrokeStyle, effectiveWidth: number): string | unde
   return `${Math.max(10, effectiveWidth * 2.1).toFixed(0)} ${Math.max(8, effectiveWidth * 1.5).toFixed(0)}`;
 }
 
+function resolveStrokeOpacity(stroke: Stroke): number {
+  if (typeof stroke.opacity === 'number' && Number.isFinite(stroke.opacity)) {
+    return Math.max(0.05, Math.min(1, stroke.opacity));
+  }
+  return 1;
+}
+
+function getEffectiveCursorDiameter(
+  width: number,
+  style: StrokeStyle,
+  shape: DrawingShape
+): number {
+  if (style === 'highlighter') return width * 2.6;
+  if (shape === 'freehand' && isFilledCalligraphicStyle(style, true)) {
+    // Calígrafo 1 & 2 pass `size: baseWidth * 2.0` to perfect-freehand (diameter = baseWidth * 2.0)
+    return width * 2.0;
+  }
+  return width;
+}
+
 export function renderStrokeElement(stroke: Stroke): React.ReactNode {
   const shape = stroke.shape ?? 'freehand';
   const style = stroke.style ?? 'cal-1-one-euro';
   const isHighlighter = style === 'highlighter';
-  const strokeOpacity = isHighlighter ? 0.34 : 0.96;
+  const strokeOpacity = resolveStrokeOpacity(stroke);
+  const translucentFill = isHighlighter && strokeOpacity < 0.99;
   const effectiveWidth = isHighlighter ? stroke.baseWidth * 2.6 : stroke.baseWidth;
   const dashArray = getDashArray(style, effectiveWidth);
 
@@ -125,8 +147,8 @@ export function renderStrokeElement(stroke: Stroke): React.ReactNode {
           width={Math.max(2, rw)}
           height={Math.max(2, rh)}
           rx={6}
-          fill={isHighlighter ? stroke.color : 'none'}
-          fillOpacity={isHighlighter ? 0.14 : 0}
+          fill={translucentFill ? stroke.color : 'none'}
+          fillOpacity={translucentFill ? 0.14 : 0}
           stroke={stroke.color}
           strokeWidth={effectiveWidth}
           strokeLinejoin="round"
@@ -149,8 +171,8 @@ export function renderStrokeElement(stroke: Stroke): React.ReactNode {
           cy={cy}
           rx={rx}
           ry={ry}
-          fill={isHighlighter ? stroke.color : 'none'}
-          fillOpacity={isHighlighter ? 0.14 : 0}
+          fill={translucentFill ? stroke.color : 'none'}
+          fillOpacity={translucentFill ? 0.14 : 0}
           stroke={stroke.color}
           strokeWidth={effectiveWidth}
           strokeDasharray={dashArray}
@@ -175,7 +197,7 @@ export function renderStrokeElement(stroke: Stroke): React.ReactNode {
         key={stroke.id}
         d={d}
         fill={stroke.color}
-        fillOpacity={0.96}
+        fillOpacity={strokeOpacity}
         shapeRendering="geometricPrecision"
       />
     );
@@ -236,6 +258,7 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
       activeTool,
       penColor,
       penWidth,
+      penOpacity = 1,
       penStyle = 'cal-1-one-euro',
       penSmoothing = 65,
       drawingShape = 'freehand',
@@ -265,6 +288,11 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
   const activeLaserHeadRef = useRef<SVGCircleElement | null>(null);
   const hoverTrailPathRef = useRef<SVGPathElement | null>(null);
   const hoverHeadRef = useRef<SVGCircleElement | null>(null);
+  const penCursorGroupRef = useRef<SVGGElement | null>(null);
+  const penCursorOuterRef = useRef<SVGCircleElement | null>(null);
+  const penCursorInnerRef = useRef<SVGCircleElement | null>(null);
+  const penCursorFillRef = useRef<SVGCircleElement | null>(null);
+  const penCursorPosRef = useRef<{ x: number; y: number } | null>(null);
 
   // Local input refs (zero setState during pointermove)
   const activePointerIdRef = useRef<number | null>(null);
@@ -334,7 +362,8 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
       const shape = stroke.shape ?? 'freehand';
       const style = stroke.style ?? 'cal-1-one-euro';
       const isHighlighter = style === 'highlighter';
-      const strokeOpacity = isHighlighter ? 0.34 : 0.96;
+      const strokeOpacity = resolveStrokeOpacity(stroke);
+      const translucentFill = isHighlighter && strokeOpacity < 0.99;
       const effectiveWidth = isHighlighter ? stroke.baseWidth * 2.6 : stroke.baseWidth;
       const dashArray = getDashArray(style, effectiveWidth);
 
@@ -398,8 +427,8 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
           el.setAttribute('y', String(Math.min(start.y, end.y)));
           el.setAttribute('width', String(Math.max(2, Math.abs(end.x - start.x))));
           el.setAttribute('height', String(Math.max(2, Math.abs(end.y - start.y))));
-          el.setAttribute('fill', isHighlighter ? stroke.color : 'none');
-          el.setAttribute('fill-opacity', isHighlighter ? '0.14' : '0');
+          el.setAttribute('fill', translucentFill ? stroke.color : 'none');
+          el.setAttribute('fill-opacity', translucentFill ? '0.14' : '0');
           el.setAttribute('stroke', stroke.color);
           el.setAttribute('stroke-width', String(effectiveWidth));
           el.setAttribute('opacity', String(strokeOpacity));
@@ -415,8 +444,8 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
           el.setAttribute('cy', String((start.y + end.y) * 0.5));
           el.setAttribute('rx', String(Math.max(2, Math.abs(end.x - start.x) * 0.5)));
           el.setAttribute('ry', String(Math.max(2, Math.abs(end.y - start.y) * 0.5)));
-          el.setAttribute('fill', isHighlighter ? stroke.color : 'none');
-          el.setAttribute('fill-opacity', isHighlighter ? '0.14' : '0');
+          el.setAttribute('fill', translucentFill ? stroke.color : 'none');
+          el.setAttribute('fill-opacity', translucentFill ? '0.14' : '0');
           el.setAttribute('stroke', stroke.color);
           el.setAttribute('stroke-width', String(effectiveWidth));
           el.setAttribute('opacity', String(strokeOpacity));
@@ -440,7 +469,7 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
       if (isFilledCalligraphicStyle(style, true)) {
         pathEl.setAttribute('d', d);
         pathEl.setAttribute('fill', stroke.color);
-        pathEl.setAttribute('fill-opacity', '0.96');
+        pathEl.setAttribute('fill-opacity', String(strokeOpacity));
         pathEl.style.display = '';
         return;
       }
@@ -705,6 +734,60 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
     return toLogicalFromRect(clientX, clientY, svg.getBoundingClientRect());
   };
 
+  const applyPenCursorAppearance = (
+    width: number,
+    color: string,
+    style: StrokeStyle,
+    shape: DrawingShape,
+    opacity: number
+  ) => {
+    const effectiveDiameter = getEffectiveCursorDiameter(width, style, shape);
+    const rawRadius = Math.max(0.5, effectiveDiameter / 2);
+    const ringRadius = Math.max(0.85, rawRadius);
+    const clampedOpacity = Math.max(0.1, Math.min(1, Number.isFinite(opacity) ? opacity : 1));
+
+    if (penCursorFillRef.current) {
+      penCursorFillRef.current.setAttribute('r', rawRadius.toFixed(2));
+      penCursorFillRef.current.setAttribute('fill', color);
+      penCursorFillRef.current.setAttribute('fill-opacity', clampedOpacity.toFixed(2));
+    }
+    if (penCursorOuterRef.current) {
+      penCursorOuterRef.current.setAttribute('r', ringRadius.toFixed(2));
+    }
+    if (penCursorInnerRef.current) {
+      penCursorInnerRef.current.setAttribute('r', ringRadius.toFixed(2));
+    }
+  };
+
+  const updatePenCursorDom = (x: number, y: number) => {
+    penCursorPosRef.current = { x, y };
+    const grp = penCursorGroupRef.current;
+    if (!grp) return;
+    grp.setAttribute('transform', `translate(${x.toFixed(2)} ${y.toFixed(2)})`);
+    grp.style.display = '';
+  };
+
+  const hidePenCursorDom = () => {
+    penCursorPosRef.current = null;
+    if (penCursorGroupRef.current) {
+      penCursorGroupRef.current.style.display = 'none';
+    }
+  };
+
+  // Keep SVG pen cursor size, tint, opacity, and visibility instantly synced on Alt+Wheel / PEN_SYNC / tool switch
+  useEffect(() => {
+    applyPenCursorAppearance(penWidth, penColor, penStyle, drawingShape, penOpacity);
+    if (!allowInput || activeTool !== 'pen') {
+      hidePenCursorDom();
+      return;
+    }
+    if (penCursorPosRef.current && penCursorGroupRef.current) {
+      const { x, y } = penCursorPosRef.current;
+      penCursorGroupRef.current.setAttribute('transform', `translate(${x.toFixed(2)} ${y.toFixed(2)})`);
+      penCursorGroupRef.current.style.display = '';
+    }
+  }, [allowInput, activeTool, penWidth, penColor, penStyle, drawingShape, penOpacity]);
+
   // Single pending rAF flush so pointermove never paints inside the coalesced loop
   const scheduleLiveFlush = (kind: 'stroke' | 'laser-active' | 'laser-hover') => {
     dirtyKindRef.current = kind;
@@ -742,6 +825,12 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
     const now = performance.now();
 
     if (activeTool === 'pen') {
+      if (e.pointerType === 'touch') {
+        hidePenCursorDom();
+      } else {
+        applyPenCursorAppearance(penWidth, penColor, penStyle, drawingShape, penOpacity);
+        updatePenCursorDom(x, y);
+      }
       activePointerIdRef.current = e.pointerId;
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -758,10 +847,12 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
         v: 0,
       };
       lastPointRef.current = firstPoint;
+      const clampedOpacity = Math.max(0.05, Math.min(1, Number.isFinite(penOpacity) ? penOpacity : 1));
       const nextStroke: Stroke = {
         id: `stroke-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         color: penColor,
         baseWidth: penWidth,
+        opacity: clampedOpacity,
         style: penStyle,
         shape: drawingShape,
         ...(penStyle === 'cal-2-lazy-brush' ? { smoothing: penSmoothing } : {}),
@@ -891,6 +982,15 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
       return;
     }
 
+    if (activeTool === 'pen') {
+      if (e.pointerType === 'touch') {
+        hidePenCursorDom();
+      } else {
+        const tipPt = toLogicalFromRect(e.clientX, e.clientY, rect);
+        updatePenCursorDom(tipPt.x, tipPt.y);
+      }
+    }
+
     if (activeTool === 'pen' && drawingRef.current && activeStrokeRef.current) {
       const stroke = activeStrokeRef.current;
       const now = performance.now();
@@ -947,6 +1047,21 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
         callbacksRef.current.onEraseAtPoint(x, y);
       }
     }
+  };
+
+  const handlePointerEnter = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!allowInput || activeTool !== 'pen') return;
+    if (e.pointerType === 'touch') {
+      hidePenCursorDom();
+      return;
+    }
+    const { x, y } = toLogicalFromClient(e.clientX, e.clientY);
+    applyPenCursorAppearance(penWidth, penColor, penStyle, drawingShape, penOpacity);
+    updatePenCursorDom(x, y);
+  };
+
+  const handlePointerLeave = () => {
+    hidePenCursorDom();
   };
 
   const handlePointerUpOrCancel = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -1018,7 +1133,7 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
   const isInteractive = allowInput && activeTool !== 'none' && activeTool !== 'pan';
   const cursorClass = !isInteractive
     ? 'pointer-events-none'
-    : activeTool === 'laser'
+    : activeTool === 'laser' || activeTool === 'pen'
       ? 'cursor-none pointer-events-auto'
       : activeTool === 'eraser'
         ? 'cursor-cell pointer-events-auto'
@@ -1045,6 +1160,8 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
         width={LOGICAL_WIDTH}
         height={LOGICAL_HEIGHT}
         shapeRendering="geometricPrecision"
+        onPointerEnter={handlePointerEnter}
+        onPointerLeave={handlePointerLeave}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUpOrCancel}
@@ -1109,6 +1226,44 @@ export const AnnotationLayer = forwardRef<AnnotationLayerHandle, AnnotationLayer
           shapeRendering="geometricPrecision"
           style={{ display: 'none' }}
         />
+
+        {/* Direct-DOM true-size pen cursor preview (mouse/pen only, zero React setState in pointermove) */}
+        <g ref={penCursorGroupRef} style={{ display: 'none', pointerEvents: 'none' }}>
+          <circle
+            ref={penCursorFillRef}
+            cx="0"
+            cy="0"
+            r="3.5"
+            fill={penColor}
+            fillOpacity={penOpacity}
+            stroke="none"
+            shapeRendering="geometricPrecision"
+          />
+          <circle
+            ref={penCursorOuterRef}
+            cx="0"
+            cy="0"
+            r="1.75"
+            fill="none"
+            stroke="#000000"
+            strokeOpacity={0.76}
+            strokeWidth={2.5}
+            vectorEffect="non-scaling-stroke"
+            shapeRendering="geometricPrecision"
+          />
+          <circle
+            ref={penCursorInnerRef}
+            cx="0"
+            cy="0"
+            r="1.75"
+            fill="none"
+            stroke="#FFFFFF"
+            strokeOpacity={0.95}
+            strokeWidth={1.2}
+            vectorEffect="non-scaling-stroke"
+            shapeRendering="geometricPrecision"
+          />
+        </g>
       </svg>
     </>
   );
