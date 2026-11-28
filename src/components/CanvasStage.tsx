@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CameraState,
   CustomTokens,
@@ -65,6 +65,8 @@ interface CanvasStageProps {
   onToggleCropElement?: (id: string | null) => void;
   allowAnnotationInput?: boolean;
   showAnnotations?: boolean;
+  /** Renders the 16:9 presentation frame delimiter & subtle outer matte (Admin views only) */
+  showStageBoundary?: boolean;
   onUpdateSlide?: (updater: (prev: Slide) => Slide) => void;
   onCommitStroke?: (stroke: Stroke) => void;
   onLiveStrokeTick?: (stroke: Stroke | null) => void;
@@ -114,6 +116,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   onToggleCropElement,
   allowAnnotationInput = false,
   showAnnotations = true,
+  showStageBoundary = false,
   onUpdateSlide,
   onCommitStroke,
   onLiveStrokeTick,
@@ -136,6 +139,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const [scale, setScale] = useState(0.5);
   const scaleRef = useRef(0.5);
   scaleRef.current = scale;
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
+    width: 960,
+    height: 540,
+  });
 
   const cameraRef = useRef<CameraState>(camera);
   cameraRef.current = camera;
@@ -175,6 +182,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       const nextScale = Math.min(width / LOGICAL_WIDTH, height / LOGICAL_HEIGHT);
       scaleRef.current = nextScale;
       setScale(nextScale);
+      setViewportSize((prev) =>
+        Math.abs(prev.width - width) < 0.5 && Math.abs(prev.height - height) < 0.5
+          ? prev
+          : { width, height }
+      );
     };
 
     updateScale();
@@ -490,6 +502,25 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
   const customTokenStyle = resolveCustomTokenStyle(deckCustomTokens, slide.customTokens);
 
+  // Exact logical viewBox matching the visible container viewport at any aspect ratio, zoom, and pan.
+  // Keeps AnnotationLayer permanently viewport-sized (O(1) raster cost at 400% zoom) and allows
+  // seamless edge-to-edge drawing across the entire presentation screen without horizontal cut-offs.
+  const annotationViewBox = useMemo(() => {
+    const effScale = Math.max(0.01, scale * camera.zoom);
+    const vbW = viewportSize.width / effScale;
+    const vbH = viewportSize.height / effScale;
+    const vbX = LOGICAL_WIDTH * 0.5 - camera.panX / camera.zoom - vbW * 0.5;
+    const vbY = LOGICAL_HEIGHT * 0.5 - camera.panY / camera.zoom - vbH * 0.5;
+    return { x: vbX, y: vbY, width: vbW, height: vbH, effScale };
+  }, [viewportSize.width, viewportSize.height, scale, camera.zoom, camera.panX, camera.panY]);
+
+  const boundaryViewBoxStr = `${annotationViewBox.x.toFixed(2)} ${annotationViewBox.y.toFixed(2)} ${annotationViewBox.width.toFixed(2)} ${annotationViewBox.height.toFixed(2)}`;
+
+  // Keep slide transform strictly frame-locked with the dynamic SVG viewBox (zero desync during zoom)
+  const slideTransition = cameraSmooth && !isPanning && !showAnnotations
+    ? 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1)'
+    : 'none';
+
   return (
     <div
       ref={containerRef}
@@ -523,10 +554,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
             width: LOGICAL_WIDTH,
             height: LOGICAL_HEIGHT,
             transform: cameraTransform,
-            transition:
-              cameraSmooth && !isPanning
-                ? 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1)'
-                : 'none',
+            transition: slideTransition,
           }}
         >
           {!whiteboardActive && (
@@ -550,31 +578,60 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
               onUpdateSlide={onUpdateSlide}
             />
           )}
-
-          {showAnnotations && liveBus && (
-            <AnnotationLayer
-              ref={annotationLayerRef}
-              strokes={strokes}
-              liveBus={liveBus}
-              laserDurationSec={laserDurationSec}
-              activeTool={activeTool}
-              penColor={penColor}
-              penWidth={penWidth}
-              penOpacity={penOpacity}
-              penStyle={penStyle}
-              penSmoothing={penSmoothing}
-              drawingShape={drawingShape}
-              allowInput={effectiveAnnotationInput}
-              onCommitStroke={onCommitStroke ?? noop}
-              onLiveStrokeTick={onLiveStrokeTick}
-              onEraseAtPoint={onEraseAtPoint ?? noop}
-              onLaserHoverTick={onLaserHoverTick}
-              onActiveLaserTick={onActiveLaserTick}
-              onCommitLaserStroke={onCommitLaserStroke}
-            />
-          )}
         </div>
       </div>
+
+      {/* Admin-only 16:9 drawing/presentation frame delimiter + subtle outer matte */}
+      {showStageBoundary && (
+        <svg
+          viewBox={boundaryViewBoxStr}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full pointer-events-none select-none z-20"
+        >
+          <path
+            d={`M ${(annotationViewBox.x - 4000).toFixed(0)} ${(annotationViewBox.y - 4000).toFixed(0)} H ${(annotationViewBox.x + annotationViewBox.width + 4000).toFixed(0)} V ${(annotationViewBox.y + annotationViewBox.height + 4000).toFixed(0)} H ${(annotationViewBox.x - 4000).toFixed(0)} Z M 0 0 V ${LOGICAL_HEIGHT} H ${LOGICAL_WIDTH} V 0 Z`}
+            fill={theme === 'dark' ? 'rgba(0, 0, 0, 0.38)' : 'rgba(15, 23, 42, 0.14)'}
+            fillRule="evenodd"
+          />
+          <rect
+            x={0}
+            y={0}
+            width={LOGICAL_WIDTH}
+            height={LOGICAL_HEIGHT}
+            fill="none"
+            stroke={theme === 'dark' ? 'rgba(148, 163, 184, 0.78)' : 'rgba(51, 65, 85, 0.62)'}
+            strokeWidth={1.5}
+            strokeDasharray="6 4"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+      )}
+
+      {/* Viewport-space isolated annotation layer (full-area drawing + O(1) zoom rasterization) */}
+      {showAnnotations && liveBus && (
+        <AnnotationLayer
+          ref={annotationLayerRef}
+          strokes={strokes}
+          liveBus={liveBus}
+          laserDurationSec={laserDurationSec}
+          activeTool={activeTool}
+          penColor={penColor}
+          penWidth={penWidth}
+          penOpacity={penOpacity}
+          penStyle={penStyle}
+          penSmoothing={penSmoothing}
+          drawingShape={drawingShape}
+          viewBox={annotationViewBox}
+          allowInput={effectiveAnnotationInput}
+          onCommitStroke={onCommitStroke ?? noop}
+          onLiveStrokeTick={onLiveStrokeTick}
+          onEraseAtPoint={onEraseAtPoint ?? noop}
+          onLaserHoverTick={onLaserHoverTick}
+          onActiveLaserTick={onActiveLaserTick}
+          onCommitLaserStroke={onCommitLaserStroke}
+        />
+      )}
     </div>
   );
 };

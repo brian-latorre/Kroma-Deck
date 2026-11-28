@@ -246,6 +246,9 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
             <div>
               • <strong className="font-mono text-neutral-700 dark:text-neutral-300">Alt + Flechas</strong> salta directamente a la diapositiva anterior o siguiente al 100%.
             </div>
+            <div>
+              • <strong className="font-mono text-neutral-700 dark:text-neutral-300">F</strong> alterna pantalla completa en la vista de Presentación.
+            </div>
           </div>
         </div>
 

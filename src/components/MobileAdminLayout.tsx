@@ -575,6 +575,7 @@ export const MobileAdminLayout: React.FC<MobileAdminLayoutProps> = ({
       canDragBlocks={false}
       allowAnnotationInput={true}
       showAnnotations={true}
+      showStageBoundary={true}
       videoControls={videoControls}
       onCommitStroke={onCommitStroke}
       onLiveStrokeTick={onLiveStrokeTick}

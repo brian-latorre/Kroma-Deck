@@ -1230,6 +1230,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 onToggleCropElement={onToggleCropElement}
                 allowAnnotationInput={!editModeOpen}
                 showAnnotations={true}
+                showStageBoundary={true}
                 videoControls={videoControls}
                 isPrimaryVideoStage={viewMode === 'admin'}
                 onUpdateSlide={onUpdateSlide}

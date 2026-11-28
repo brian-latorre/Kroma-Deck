@@ -6,7 +6,6 @@ import {
   Code2,
   Film,
   Image as ImageIcon,
-  Maximize2,
   Minimize2,
   Plus,
   Redo2,
@@ -608,11 +607,6 @@ export default function App() {
   const [forceDesktopAdmin, setForceDesktopAdmin] = useState<boolean>(false);
   const hasAutoSelectedMobilePenRef = useRef<boolean>(false);
 
-  // Mobile-friendly ?view=present auto-hiding Fullscreen button state
-  const [presentControlsVisible, setPresentControlsVisible] = useState<boolean>(false);
-  const [isDocumentFullscreen, setIsDocumentFullscreen] = useState<boolean>(false);
-  const presentHideTimerRef = useRef<number | null>(null);
-
   const lastAnimSyncRef = useRef<number>(0);
   const lastCameraSyncRef = useRef<number>(0);
   const lastLiveStrokeSyncRef = useRef<number>(0);
@@ -772,45 +766,17 @@ export default function App() {
     }
   }, [useMobileAdminUi]);
 
-  // Track document fullscreen state for ?view=present floating button
-  useEffect(() => {
-    if (viewMode !== 'present') return;
-    const onFsChange = () => {
-      setIsDocumentFullscreen(Boolean(document.fullscreenElement));
-    };
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', onFsChange);
-      if (presentHideTimerRef.current !== null) {
-        window.clearTimeout(presentHideTimerRef.current);
-        presentHideTimerRef.current = null;
-      }
-    };
-  }, [viewMode]);
-
-  const revealPresentControls = useCallback(() => {
-    setPresentControlsVisible(true);
-    if (presentHideTimerRef.current !== null) {
-      window.clearTimeout(presentHideTimerRef.current);
-    }
-    presentHideTimerRef.current = window.setTimeout(() => {
-      setPresentControlsVisible(false);
-      presentHideTimerRef.current = null;
-    }, 3000);
-  }, []);
-
   const handleTogglePresentFullscreen = useCallback(() => {
     try {
       if (!document.fullscreenElement) {
-        void document.documentElement.requestFullscreen?.();
+        void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
       } else {
         void document.exitFullscreen?.();
       }
     } catch {
       // Ignore fullscreen rejections on unsupported mobile browsers
     }
-    revealPresentControls();
-  }, [revealPresentControls]);
+  }, []);
 
   // ============================================================================
   // SYNCHRONIZED CLEAN VIDEO PLAYBACK & ISOLATED FOCUS STATE
@@ -2775,6 +2741,15 @@ export default function App() {
           handleClearStrokesRef.current();
           return;
         }
+        if (lower === 'f') {
+          e.preventDefault();
+          if (viewMode === 'present') {
+            handleTogglePresentFullscreen();
+          } else if (viewMode === 'split') {
+            setFullscreenPresentation((v) => !v);
+          }
+          return;
+        }
       }
 
       // Hold Space to pan smoothly while zoomed in (without accidentally advancing slides)
@@ -2878,6 +2853,7 @@ export default function App() {
     handleJumpSlide,
     handleResetCamera,
     handleToggleWhiteboard,
+    handleTogglePresentFullscreen,
     scrubToTarget,
     quickIndexOpen,
     jsonModalState.open,
@@ -5355,11 +5331,7 @@ export default function App() {
   // ============================================================================
   if (viewMode === 'present') {
     return (
-      <div
-        className="h-[100dvh] w-[100vw] overflow-hidden relative bg-black select-none"
-        onPointerMove={revealPresentControls}
-        onPointerDown={revealPresentControls}
-      >
+      <div className="h-[100dvh] w-[100vw] overflow-hidden relative bg-black select-none">
         <main
           aria-label="Pantalla de Presentación"
           className="w-full h-full relative overflow-hidden"
@@ -5405,23 +5377,6 @@ export default function App() {
             onCommitLaserStroke={handleCommitLaserStroke}
           />
         </main>
-
-        {/* Discreet auto-hiding Fullscreen button for mobile/tablet & projector screens */}
-        <button
-          type="button"
-          onClick={handleTogglePresentFullscreen}
-          aria-label={isDocumentFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
-          title={isDocumentFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
-          className={`fixed bottom-4 right-4 z-40 w-11 h-11 rounded-xl border border-neutral-700 bg-neutral-900/90 text-neutral-100 flex items-center justify-center transition-opacity duration-200 cursor-pointer ${
-            presentControlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-          }`}
-        >
-          {isDocumentFullscreen ? (
-            <Minimize2 className="w-5 h-5" />
-          ) : (
-            <Maximize2 className="w-5 h-5" />
-          )}
-        </button>
 
         {videoFullscreen && primaryVideoConfig && (
           <div
