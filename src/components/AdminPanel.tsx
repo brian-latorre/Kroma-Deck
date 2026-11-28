@@ -251,6 +251,7 @@ interface AdminPanelProps {
   onConfigurePin?: (pin: string) => void;
   canSwitchToTabletMode?: boolean;
   onSwitchToTabletMode?: () => void;
+  presentViewport?: { width: number; height: number } | null;
 }
 
 const VIDEO_RATES = [0.5, 1, 1.25, 1.5, 2];
@@ -464,6 +465,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onConfigurePin,
   canSwitchToTabletMode = false,
   onSwitchToTabletMode,
+  presentViewport = null,
 }) => {
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [penDetailsExpanded, setPenDetailsExpanded] = useState(false);
@@ -1231,6 +1233,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 allowAnnotationInput={!editModeOpen}
                 showAnnotations={true}
                 showStageBoundary={true}
+                boundaryViewport={presentViewport}
                 videoControls={videoControls}
                 isPrimaryVideoStage={viewMode === 'admin'}
                 onUpdateSlide={onUpdateSlide}

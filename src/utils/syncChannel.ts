@@ -1,15 +1,20 @@
 import {
+  ActiveStrokeStyle,
   CameraState,
   Deck,
+  DrawingShape,
+  DrawingTool,
   LaserDurationSec,
   LaserPoint,
   LaserStroke,
+  PenOpacityByStyle,
   ProjectIdentity,
   Stroke,
   StyleVariant,
   ThemeMode,
   VideoPlaybackState,
 } from '../types/presentation';
+import { ShortcutConfig } from './shortcuts';
 
 export const SYNC_CHANNEL_NAME = 'kroma-deck-sync';
 export const ADMIN_PIN_STORAGE_KEY = 'kroma_deck_admin_pin_v1';
@@ -103,8 +108,17 @@ export interface SyncStateSnapshot {
   liveLoopPhase: number;
   isInspectingKeyframe: boolean;
   laserDurationSec: LaserDurationSec;
+  activeTool?: DrawingTool;
+  drawingShape?: DrawingShape;
+  penStyle?: ActiveStrokeStyle;
+  penColor?: string;
   penWidth: number;
   penOpacity?: number;
+  penOpacityByStyle?: PenOpacityByStyle;
+  penSmoothing?: number;
+  favoritePenPrimary?: ActiveStrokeStyle;
+  favoritePenSecondary?: ActiveStrokeStyle;
+  shortcuts?: ShortcutConfig;
   strokesBySlide: Record<string, Stroke[]>;
   whiteboardActive: boolean;
   whiteboardStrokes: Stroke[];
@@ -229,8 +243,31 @@ export type SyncMessage =
       senderId: string;
       _seq?: number;
       payload: {
-        penWidth: number;
+        activeTool?: DrawingTool;
+        drawingShape?: DrawingShape;
+        penStyle?: ActiveStrokeStyle;
+        penColor?: string;
+        penWidth?: number;
         penOpacity?: number;
+        penOpacityByStyle?: PenOpacityByStyle;
+        penSmoothing?: number;
+        favoritePenPrimary?: ActiveStrokeStyle;
+        favoritePenSecondary?: ActiveStrokeStyle;
+        shortcuts?: ShortcutConfig;
+      };
+    }
+  | {
+      type: 'REQUEST_VIEWPORT';
+      senderId: string;
+      _seq?: number;
+    }
+  | {
+      type: 'VIEWPORT_SYNC';
+      senderId: string;
+      _seq?: number;
+      payload: {
+        width: number;
+        height: number;
       };
     };
 

@@ -121,6 +121,7 @@ export interface MobileAdminLayoutProps {
   onDeleteWhiteboardPage: () => void;
   onToggleWhiteboardAutoSave: () => void;
   onUpdateSlide: (updater: (prev: Slide) => Slide) => void;
+  presentViewport?: { width: number; height: number } | null;
 }
 
 const QUICK_FALLBACK_COLORS = [
@@ -214,6 +215,7 @@ export const MobileAdminLayout: React.FC<MobileAdminLayoutProps> = ({
   onDeleteWhiteboardPage,
   onToggleWhiteboardAutoSave,
   onUpdateSlide,
+  presentViewport = null,
 }) => {
   const [openPopover, setOpenPopover] = useState<MobilePopoverKind>(null);
   const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
@@ -576,6 +578,7 @@ export const MobileAdminLayout: React.FC<MobileAdminLayoutProps> = ({
       allowAnnotationInput={true}
       showAnnotations={true}
       showStageBoundary={true}
+      boundaryViewport={presentViewport}
       videoControls={videoControls}
       onCommitStroke={onCommitStroke}
       onLiveStrokeTick={onLiveStrokeTick}

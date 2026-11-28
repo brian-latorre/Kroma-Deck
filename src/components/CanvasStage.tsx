@@ -65,8 +65,12 @@ interface CanvasStageProps {
   onToggleCropElement?: (id: string | null) => void;
   allowAnnotationInput?: boolean;
   showAnnotations?: boolean;
-  /** Renders the 16:9 presentation frame delimiter & subtle outer matte (Admin views only) */
+  /** Renders the real presentation screen frame delimiter & subtle outer matte (Admin views only) */
   showStageBoundary?: boolean;
+  /** Actual Presentation window dimensions synced in real time so Admin's delimiter matches exact screen edges */
+  boundaryViewport?: { width: number; height: number } | null;
+  /** Emits the container's live pixel dimensions (used by Presentation stage to sync its real screen aspect) */
+  onViewportResize?: (size: { width: number; height: number }) => void;
   onUpdateSlide?: (updater: (prev: Slide) => Slide) => void;
   onCommitStroke?: (stroke: Stroke) => void;
   onLiveStrokeTick?: (stroke: Stroke | null) => void;
@@ -78,6 +82,29 @@ interface CanvasStageProps {
   videoControls?: VideoControlHandlers;
   isPrimaryVideoStage?: boolean;
   className?: string;
+}
+
+function computeLogicalBoundsForViewport(vp?: { width: number; height: number } | null): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} {
+  if (!vp || !Number.isFinite(vp.width) || !Number.isFinite(vp.height) || vp.width <= 0 || vp.height <= 0) {
+    return { x: 0, y: 0, width: LOGICAL_WIDTH, height: LOGICAL_HEIGHT };
+  }
+  const vpScale = Math.min(vp.width / LOGICAL_WIDTH, vp.height / LOGICAL_HEIGHT);
+  if (!Number.isFinite(vpScale) || vpScale <= 0) {
+    return { x: 0, y: 0, width: LOGICAL_WIDTH, height: LOGICAL_HEIGHT };
+  }
+  const logicalW = vp.width / vpScale;
+  const logicalH = vp.height / vpScale;
+  return {
+    x: (LOGICAL_WIDTH - logicalW) * 0.5,
+    y: (LOGICAL_HEIGHT - logicalH) * 0.5,
+    width: logicalW,
+    height: logicalH,
+  };
 }
 
 export const CanvasStage: React.FC<CanvasStageProps> = ({
@@ -117,6 +144,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   allowAnnotationInput = false,
   showAnnotations = true,
   showStageBoundary = false,
+  boundaryViewport = null,
+  onViewportResize,
   onUpdateSlide,
   onCommitStroke,
   onLiveStrokeTick,
@@ -135,14 +164,29 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   onWheelNavigateRef.current = onWheelNavigate;
   const onCameraChangeRef = useRef(onCameraChange);
   onCameraChangeRef.current = onCameraChange;
+  const onViewportResizeRef = useRef(onViewportResize);
+  onViewportResizeRef.current = onViewportResize;
 
-  const [scale, setScale] = useState(0.5);
-  const scaleRef = useRef(0.5);
-  scaleRef.current = scale;
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
     width: 960,
     height: 540,
   });
+
+  const stageLogicalBounds = useMemo(
+    () => computeLogicalBoundsForViewport(boundaryViewport),
+    [boundaryViewport?.width, boundaryViewport?.height]
+  );
+
+  const fitLogicalWidth = showStageBoundary ? stageLogicalBounds.width : LOGICAL_WIDTH;
+  const fitLogicalHeight = showStageBoundary ? stageLogicalBounds.height : LOGICAL_HEIGHT;
+
+  const scale = useMemo(() => {
+    if (viewportSize.width <= 0 || viewportSize.height <= 0) return 0.5;
+    return Math.min(viewportSize.width / fitLogicalWidth, viewportSize.height / fitLogicalHeight);
+  }, [viewportSize.width, viewportSize.height, fitLogicalWidth, fitLogicalHeight]);
+
+  const scaleRef = useRef(scale);
+  scaleRef.current = scale;
 
   const cameraRef = useRef<CameraState>(camera);
   cameraRef.current = camera;
@@ -176,12 +220,12 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     const el = containerRef.current;
     if (!el) return;
 
-    const updateScale = () => {
+    const updateViewport = () => {
       const { width, height } = el.getBoundingClientRect();
       if (width <= 0 || height <= 0) return;
-      const nextScale = Math.min(width / LOGICAL_WIDTH, height / LOGICAL_HEIGHT);
-      scaleRef.current = nextScale;
-      setScale(nextScale);
+      const roundedW = Math.round(width);
+      const roundedH = Math.round(height);
+      onViewportResizeRef.current?.({ width: roundedW, height: roundedH });
       setViewportSize((prev) =>
         Math.abs(prev.width - width) < 0.5 && Math.abs(prev.height - height) < 0.5
           ? prev
@@ -189,8 +233,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       );
     };
 
-    updateScale();
-    const observer = new ResizeObserver(updateScale);
+    updateViewport();
+    const observer = new ResizeObserver(updateViewport);
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -581,32 +625,47 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         </div>
       </div>
 
-      {/* Admin-only 16:9 drawing/presentation frame delimiter + subtle outer matte */}
-      {showStageBoundary && (
-        <svg
-          viewBox={boundaryViewBoxStr}
-          preserveAspectRatio="none"
-          aria-hidden="true"
-          className="absolute inset-0 w-full h-full pointer-events-none select-none z-20"
-        >
-          <path
-            d={`M ${(annotationViewBox.x - 4000).toFixed(0)} ${(annotationViewBox.y - 4000).toFixed(0)} H ${(annotationViewBox.x + annotationViewBox.width + 4000).toFixed(0)} V ${(annotationViewBox.y + annotationViewBox.height + 4000).toFixed(0)} H ${(annotationViewBox.x - 4000).toFixed(0)} Z M 0 0 V ${LOGICAL_HEIGHT} H ${LOGICAL_WIDTH} V 0 Z`}
-            fill={theme === 'dark' ? 'rgba(0, 0, 0, 0.38)' : 'rgba(15, 23, 42, 0.14)'}
-            fillRule="evenodd"
-          />
-          <rect
-            x={0}
-            y={0}
-            width={LOGICAL_WIDTH}
-            height={LOGICAL_HEIGHT}
-            fill="none"
-            stroke={theme === 'dark' ? 'rgba(148, 163, 184, 0.78)' : 'rgba(51, 65, 85, 0.62)'}
-            strokeWidth={1.5}
-            strokeDasharray="6 4"
-            vectorEffect="non-scaling-stroke"
-          />
-        </svg>
-      )}
+      {/* Admin-only real presentation screen boundary delimiter + subtle outer matte */}
+      {showStageBoundary && (() => {
+        const visibleW = stageLogicalBounds.width / camera.zoom;
+        const visibleH = stageLogicalBounds.height / camera.zoom;
+        const visibleX = LOGICAL_WIDTH * 0.5 - camera.panX / camera.zoom - visibleW * 0.5;
+        const visibleY = LOGICAL_HEIGHT * 0.5 - camera.panY / camera.zoom - visibleH * 0.5;
+        const inset = 0.75 / Math.max(0.01, annotationViewBox.effScale);
+        const outerLeft = (annotationViewBox.x - 4000).toFixed(0);
+        const outerTop = (annotationViewBox.y - 4000).toFixed(0);
+        const outerRight = (annotationViewBox.x + annotationViewBox.width + 4000).toFixed(0);
+        const outerBottom = (annotationViewBox.y + annotationViewBox.height + 4000).toFixed(0);
+        const holeLeft = visibleX.toFixed(2);
+        const holeTop = visibleY.toFixed(2);
+        const holeRight = (visibleX + visibleW).toFixed(2);
+        const holeBottom = (visibleY + visibleH).toFixed(2);
+        return (
+          <svg
+            viewBox={boundaryViewBoxStr}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full pointer-events-none select-none z-20"
+          >
+            <path
+              d={`M ${outerLeft} ${outerTop} H ${outerRight} V ${outerBottom} H ${outerLeft} Z M ${holeLeft} ${holeTop} V ${holeBottom} H ${holeRight} V ${holeTop} Z`}
+              fill={theme === 'dark' ? 'rgba(0, 0, 0, 0.42)' : 'rgba(15, 23, 42, 0.16)'}
+              fillRule="evenodd"
+            />
+            <rect
+              x={visibleX + inset}
+              y={visibleY + inset}
+              width={Math.max(1, visibleW - inset * 2)}
+              height={Math.max(1, visibleH - inset * 2)}
+              fill="none"
+              stroke={theme === 'dark' ? 'rgba(148, 163, 184, 0.82)' : 'rgba(51, 65, 85, 0.68)'}
+              strokeWidth={1.5}
+              strokeDasharray="6 4"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+        );
+      })()}
 
       {/* Viewport-space isolated annotation layer (full-area drawing + O(1) zoom rasterization) */}
       {showAnnotations && liveBus && (

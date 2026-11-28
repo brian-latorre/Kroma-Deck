@@ -149,7 +149,29 @@ const FAVORITE_COLORS_STORAGE_KEY = 'kroma_deck_fav_colors_v1';
 const DEFAULT_DRAW_PREFS_STORAGE_KEY = 'kroma_deck_default_draw_prefs_v1';
 const WHITEBOARD_MODE_STORAGE_KEY = 'kroma_deck_whiteboard_autosave_v1';
 const WHITEBOARD_SHEETS_STORAGE_KEY = 'kroma_deck_whiteboard_sheets_v1';
+const PRESENT_VIEWPORT_STORAGE_KEY = 'kroma_deck_present_viewport_v1';
 const MAX_UNDO_HISTORY = 50;
+
+function loadInitialPresentViewport(): { width: number; height: number } | null {
+  try {
+    const raw = window.localStorage.getItem(PRESENT_VIEWPORT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { width?: unknown; height?: unknown };
+    if (
+      typeof parsed.width === 'number' &&
+      typeof parsed.height === 'number' &&
+      Number.isFinite(parsed.width) &&
+      Number.isFinite(parsed.height) &&
+      parsed.width >= 100 &&
+      parsed.height >= 100
+    ) {
+      return { width: Math.round(parsed.width), height: Math.round(parsed.height) };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
 
 interface DefaultDrawPrefs {
   defaultTool: 'pen' | 'laser' | null;
@@ -517,6 +539,36 @@ function buildVideoSyncSignature(vs: VideoPlaybackState, fullscreen: boolean): s
   return `${vs.isPlaying ? '1' : '0'}|${Math.round(vs.currentTime * 100)}|${Math.round(vs.duration * 100)}|${vs.fps}|${Math.round(vs.volume * 100)}|${vs.muted ? '1' : '0'}|${vs.playbackRate}|${vs.seekVersion}|${fullscreen ? '1' : '0'}`;
 }
 
+function buildPenSyncSignature(p: {
+  activeTool: DrawingTool;
+  drawingShape: DrawingShape;
+  penStyle: ActiveStrokeStyle;
+  penColor: string;
+  penWidth: number;
+  penOpacity: number;
+  penOpacityByStyle: PenOpacityByStyle;
+  penSmoothing: number;
+  favoritePenPrimary: ActiveStrokeStyle;
+  favoritePenSecondary: ActiveStrokeStyle;
+  shortcuts: ShortcutConfig;
+}): string {
+  const opMapSig = ACTIVE_STROKE_STYLES.map((k) => Math.round((p.penOpacityByStyle[k] ?? 1) * 100)).join(',');
+  const scSig = [
+    p.shortcuts.cursor,
+    p.shortcuts.toggleDraw,
+    p.shortcuts.laser,
+    p.shortcuts.line,
+    p.shortcuts.arrow,
+    p.shortcuts.rect,
+    p.shortcuts.ellipse,
+    p.shortcuts.eraser,
+    p.shortcuts.clearStrokes,
+    p.shortcuts.whiteboard,
+    p.shortcuts.resetZoom,
+  ].join(',');
+  return `${p.activeTool}|${p.drawingShape}|${p.penStyle}|${p.penColor}|${p.penWidth}|${Math.round(p.penOpacity * 100)}|${opMapSig}|${p.penSmoothing}|${p.favoritePenPrimary}|${p.favoritePenSecondary}|${scSig}`;
+}
+
 export default function App() {
   const viewMode: AppViewMode = useMemo(() => getAppViewMode(), []);
   const initialRef = useRef<PersistedSession | null>(null);
@@ -636,7 +688,11 @@ export default function App() {
   const lastSyncedVideoSigRef = useRef<string>(
     buildVideoSyncSignature(DEFAULT_VIDEO_STATE, false)
   );
-  const lastSyncedPenWidthRef = useRef<number>(3.5);
+  const [presentViewport, setPresentViewport] = useState<{ width: number; height: number } | null>(
+    loadInitialPresentViewport
+  );
+  const presentViewportRef = useRef<{ width: number; height: number } | null>(presentViewport);
+  presentViewportRef.current = presentViewport;
   const hasLocalSavedSessionRef = useRef<boolean>(hasLocalSavedSession());
   const localSessionUpdatedAtRef = useRef<number>(init.updatedAt ?? 0);
   const [diskHydrated, setDiskHydrated] = useState<boolean>(viewMode === 'present');
@@ -676,6 +732,34 @@ export default function App() {
       });
     },
     [safePostSyncMessage]
+  );
+
+  const handleReportPresentViewport = useCallback(
+    (size: { width: number; height: number }) => {
+      if (!Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width < 100 || size.height < 100) {
+        return;
+      }
+      const next = { width: Math.round(size.width), height: Math.round(size.height) };
+      const prev = presentViewportRef.current;
+      const changed = !prev || Math.abs(prev.width - next.width) >= 1 || Math.abs(prev.height - next.height) >= 1;
+      presentViewportRef.current = next;
+      if (changed) {
+        setPresentViewport(next);
+        try {
+          window.localStorage.setItem(PRESENT_VIEWPORT_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore storage errors
+        }
+      }
+      if (viewMode === 'present' && changed) {
+        safePostSyncMessage({
+          type: 'VIEWPORT_SYNC',
+          senderId: senderIdRef.current,
+          payload: next,
+        });
+      }
+    },
+    [viewMode, safePostSyncMessage]
   );
 
   const handleCopyShareUrl = useCallback((target: 'present' | 'admin') => {
@@ -1227,7 +1311,6 @@ export default function App() {
     initialDrawPrefs.favoritePenPrimary
   );
   const penOpacity = penOpacityByStyle[penStyle] ?? 1;
-  const lastSyncedPenOpacityRef = useRef<number>(penOpacity);
   const handleSelectPenOpacity = useCallback((nextOpacity: number) => {
     const clamped = clampPenOpacity(nextOpacity);
     const activeStyle = penStyleRef.current;
@@ -1238,6 +1321,21 @@ export default function App() {
     );
   }, []);
   const [drawingShape, setDrawingShape] = useState<DrawingShape>('freehand');
+  const lastSyncedPenSigRef = useRef<string>(
+    buildPenSyncSignature({
+      activeTool,
+      drawingShape,
+      penStyle,
+      penColor,
+      penWidth,
+      penOpacity,
+      penOpacityByStyle,
+      penSmoothing,
+      favoritePenPrimary,
+      favoritePenSecondary,
+      shortcuts,
+    })
+  );
   const [favoriteColors, setFavoriteColors] = useState<string[]>(loadInitialFavoriteColors);
   const [strokesBySlide, setStrokesBySlide] = useState<Record<string, Stroke[]>>({});
 
@@ -1705,6 +1803,14 @@ export default function App() {
   activeToolRef.current = activeTool;
   const penStyleRef = useRef<ActiveStrokeStyle>(penStyle);
   penStyleRef.current = penStyle;
+  const penColorRef = useRef<string>(penColor);
+  penColorRef.current = penColor;
+  const penWidthRef = useRef<number>(penWidth);
+  penWidthRef.current = penWidth;
+  const penOpacityByStyleRef = useRef<PenOpacityByStyle>(penOpacityByStyle);
+  penOpacityByStyleRef.current = penOpacityByStyle;
+  const penSmoothingRef = useRef<number>(penSmoothing);
+  penSmoothingRef.current = penSmoothing;
   const drawingShapeRef = useRef<DrawingShape>(drawingShape);
   drawingShapeRef.current = drawingShape;
   const cameraRef = useRef<CameraState>(camera);
@@ -2071,8 +2177,9 @@ export default function App() {
       setCamera(clamped);
       setCameraSmooth(opts.smooth);
 
-      // Strict Master-Slave: ?view=present can zoom/pan locally without echoing back to Admin
-      if (viewMode === 'present' || !syncChannelRef.current) return;
+      // Bidirectional sync: incoming CAMERA_SYNC updates state directly (never calls handleCameraChange),
+      // so emitting from either Admin or ?view=present stays strictly echo-free.
+      if (!syncChannelRef.current) return;
 
       const now = performance.now();
       if (!opts.immediate && now - lastCameraSyncRef.current < 33) {
@@ -2090,7 +2197,7 @@ export default function App() {
         },
       });
     },
-    [viewMode, safePostSyncMessage]
+    [safePostSyncMessage]
   );
 
   const handleZoomStep = useCallback(
@@ -4718,8 +4825,17 @@ export default function App() {
     liveLoopPhase,
     isInspectingKeyframe,
     laserDurationSec,
+    activeTool,
+    drawingShape,
+    penStyle,
+    penColor,
     penWidth,
     penOpacity,
+    penOpacityByStyle,
+    penSmoothing,
+    favoritePenPrimary,
+    favoritePenSecondary,
+    shortcuts,
     strokesBySlide,
     whiteboardActive,
     whiteboardStrokes,
@@ -4740,8 +4856,17 @@ export default function App() {
     liveLoopPhase,
     isInspectingKeyframe,
     laserDurationSec,
+    activeTool,
+    drawingShape,
+    penStyle,
+    penColor,
     penWidth,
     penOpacity,
+    penOpacityByStyle,
+    penSmoothing,
+    favoritePenPrimary,
+    favoritePenSecondary,
+    shortcuts,
     strokesBySlide,
     whiteboardActive,
     whiteboardStrokes,
@@ -4762,17 +4887,167 @@ export default function App() {
     syncChannelRef.current = transport;
     setSyncStatus(transport.getStatus());
 
+    const sendPresentViewportIfKnown = () => {
+      if (viewMode !== 'present') return;
+      const vp = presentViewportRef.current ?? {
+        width: Math.round(window.innerWidth),
+        height: Math.round(window.innerHeight),
+      };
+      if (vp.width >= 100 && vp.height >= 100) {
+        transport.postMessage({
+          type: 'VIEWPORT_SYNC',
+          senderId: senderIdRef.current,
+          payload: vp,
+        } satisfies SyncMessage);
+      }
+    };
+
     const unsubscribeStatus = transport.onStatusChange((nextStatus) => {
       setSyncStatus(nextStatus);
       // When a LAN WebSocket connection comes online, request state on ?view=present
       // (or on a remote non-localhost ?view=admin) so the device syncs immediately with the PC.
-      if (nextStatus === 'network' && (viewMode === 'present' || !isLocalhostOrigin())) {
-        transport.postMessage({
-          type: 'REQUEST_STATE',
-          senderId: senderIdRef.current,
-        } satisfies SyncMessage);
+      if (nextStatus === 'network') {
+        if (viewMode === 'present' || !isLocalhostOrigin()) {
+          transport.postMessage({
+            type: 'REQUEST_STATE',
+            senderId: senderIdRef.current,
+          } satisfies SyncMessage);
+        }
+        if (viewMode === 'present') {
+          sendPresentViewportIfKnown();
+        } else if (viewMode === 'admin') {
+          transport.postMessage({
+            type: 'REQUEST_VIEWPORT',
+            senderId: senderIdRef.current,
+          } satisfies SyncMessage);
+        }
       }
     });
+
+    const VALID_TOOLS = new Set<DrawingTool>(['none', 'pen', 'eraser', 'laser', 'pan']);
+    const VALID_SHAPES = new Set<DrawingShape>(['freehand', 'line', 'arrow', 'rect', 'ellipse']);
+
+    const applyIncomingPenOptions = (incoming: {
+      activeTool?: DrawingTool;
+      drawingShape?: DrawingShape;
+      penStyle?: ActiveStrokeStyle;
+      penColor?: string;
+      penWidth?: number;
+      penOpacity?: number;
+      penOpacityByStyle?: PenOpacityByStyle;
+      penSmoothing?: number;
+      favoritePenPrimary?: ActiveStrokeStyle;
+      favoritePenSecondary?: ActiveStrokeStyle;
+      shortcuts?: ShortcutConfig;
+    }) => {
+      const nextTool: DrawingTool =
+        incoming.activeTool && VALID_TOOLS.has(incoming.activeTool)
+          ? incoming.activeTool
+          : activeToolRef.current;
+      const nextShape: DrawingShape =
+        incoming.drawingShape && VALID_SHAPES.has(incoming.drawingShape)
+          ? incoming.drawingShape
+          : drawingShapeRef.current;
+      const nextStyle: ActiveStrokeStyle = incoming.penStyle
+        ? normalizeActiveStrokeStyle(incoming.penStyle)
+        : penStyleRef.current;
+      const nextColor: string =
+        typeof incoming.penColor === 'string' && incoming.penColor.trim().length > 0
+          ? incoming.penColor
+          : penColorRef.current;
+      const nextWidth: number =
+        typeof incoming.penWidth === 'number' && Number.isFinite(incoming.penWidth)
+          ? Math.max(0.5, Math.min(40, Math.round(incoming.penWidth * 2) / 2))
+          : penWidthRef.current;
+      const nextFav1: ActiveStrokeStyle = incoming.favoritePenPrimary
+        ? normalizeActiveStrokeStyle(incoming.favoritePenPrimary)
+        : favoritePenPrimaryRef.current;
+      const nextFav2: ActiveStrokeStyle = incoming.favoritePenSecondary
+        ? normalizeActiveStrokeStyle(incoming.favoritePenSecondary)
+        : favoritePenSecondaryRef.current;
+      const nextSmoothing: number =
+        typeof incoming.penSmoothing === 'number' && Number.isFinite(incoming.penSmoothing)
+          ? Math.max(10, Math.min(100, Math.round(incoming.penSmoothing)))
+          : penSmoothingRef.current;
+
+      const nextOpMap: PenOpacityByStyle = { ...penOpacityByStyleRef.current };
+      if (incoming.penOpacityByStyle && typeof incoming.penOpacityByStyle === 'object') {
+        for (const styleKey of ACTIVE_STROKE_STYLES) {
+          const val = incoming.penOpacityByStyle[styleKey];
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            nextOpMap[styleKey] = clampPenOpacity(val);
+          }
+        }
+      }
+      if (typeof incoming.penOpacity === 'number' && Number.isFinite(incoming.penOpacity)) {
+        nextOpMap[nextStyle] = clampPenOpacity(incoming.penOpacity);
+      }
+      const nextOpacity = nextOpMap[nextStyle] ?? 1;
+
+      const nextShortcuts: ShortcutConfig =
+        incoming.shortcuts && typeof incoming.shortcuts === 'object'
+          ? { ...shortcutsRef.current, ...incoming.shortcuts }
+          : shortcutsRef.current;
+
+      // Update echo-suppression signature BEFORE React state updates so we never bounce back
+      lastSyncedPenSigRef.current = buildPenSyncSignature({
+        activeTool: nextTool,
+        drawingShape: nextShape,
+        penStyle: nextStyle,
+        penColor: nextColor,
+        penWidth: nextWidth,
+        penOpacity: nextOpacity,
+        penOpacityByStyle: nextOpMap,
+        penSmoothing: nextSmoothing,
+        favoritePenPrimary: nextFav1,
+        favoritePenSecondary: nextFav2,
+        shortcuts: nextShortcuts,
+      });
+
+      if (nextTool !== activeToolRef.current) {
+        activeToolRef.current = nextTool;
+        setActiveTool(nextTool);
+      }
+      if (nextShape !== drawingShapeRef.current) {
+        drawingShapeRef.current = nextShape;
+        setDrawingShape(nextShape);
+      }
+      if (nextStyle !== penStyleRef.current) {
+        penStyleRef.current = nextStyle;
+        setPenStyle(nextStyle);
+      }
+      if (nextColor !== penColorRef.current) {
+        penColorRef.current = nextColor;
+        setPenColor(nextColor);
+      }
+      if (Math.abs(nextWidth - penWidthRef.current) >= 0.001) {
+        penWidthRef.current = nextWidth;
+        setPenWidth(nextWidth);
+      }
+      if (nextFav1 !== favoritePenPrimaryRef.current) {
+        favoritePenPrimaryRef.current = nextFav1;
+        setFavoritePenPrimary(nextFav1);
+      }
+      if (nextFav2 !== favoritePenSecondaryRef.current) {
+        favoritePenSecondaryRef.current = nextFav2;
+        setFavoritePenSecondary(nextFav2);
+      }
+      if (nextSmoothing !== penSmoothingRef.current) {
+        penSmoothingRef.current = nextSmoothing;
+        setPenSmoothing(nextSmoothing);
+      }
+      const opChanged = ACTIVE_STROKE_STYLES.some(
+        (k) => Math.abs((nextOpMap[k] ?? 1) - (penOpacityByStyleRef.current[k] ?? 1)) >= 0.001
+      );
+      if (opChanged) {
+        penOpacityByStyleRef.current = nextOpMap;
+        setPenOpacityByStyle(nextOpMap);
+      }
+      if (incoming.shortcuts && typeof incoming.shortcuts === 'object') {
+        shortcutsRef.current = nextShortcuts;
+        setShortcuts(nextShortcuts);
+      }
+    };
 
     const applyIncomingWhiteboardStrokes = (targetSlideId: string, nextStrokes: Stroke[]) => {
       setWhiteboardsBySlide((prev) => {
@@ -4816,17 +5091,19 @@ export default function App() {
         liveLoopPhase: s.liveLoopPhase,
       });
       lastSyncedVideoSigRef.current = buildVideoSyncSignature(s.videoState, s.videoFullscreen);
-      if (typeof s.penWidth === 'number' && Number.isFinite(s.penWidth)) {
-        const clampedWidth = Math.max(0.5, Math.min(40, Math.round(s.penWidth * 2) / 2));
-        lastSyncedPenWidthRef.current = clampedWidth;
-        setPenWidth(clampedWidth);
-      }
-      if (typeof s.penOpacity === 'number' && Number.isFinite(s.penOpacity)) {
-        const clampedOp = clampPenOpacity(s.penOpacity);
-        lastSyncedPenOpacityRef.current = clampedOp;
-        const activeStyle = penStyleRef.current;
-        setPenOpacityByStyle((prev) => ({ ...prev, [activeStyle]: clampedOp }));
-      }
+      applyIncomingPenOptions({
+        activeTool: s.activeTool,
+        drawingShape: s.drawingShape,
+        penStyle: s.penStyle,
+        penColor: s.penColor,
+        penWidth: s.penWidth,
+        penOpacity: s.penOpacity,
+        penOpacityByStyle: s.penOpacityByStyle,
+        penSmoothing: s.penSmoothing,
+        favoritePenPrimary: s.favoritePenPrimary,
+        favoritePenSecondary: s.favoritePenSecondary,
+        shortcuts: s.shortcuts,
+      });
       setDecks(s.decks);
       setActiveDeckId(s.activeDeckId);
       setActiveSlideIndex(s.activeSlideIndex);
@@ -4915,18 +5192,27 @@ export default function App() {
           return;
         }
         if (msg.type === 'PEN_SYNC') {
-          const rawW = msg.payload.penWidth;
-          if (typeof rawW === 'number' && Number.isFinite(rawW)) {
-            const clampedWidth = Math.max(0.5, Math.min(40, Math.round(rawW * 2) / 2));
-            lastSyncedPenWidthRef.current = clampedWidth;
-            setPenWidth(clampedWidth);
-          }
-          const rawOp = msg.payload.penOpacity;
-          if (typeof rawOp === 'number' && Number.isFinite(rawOp)) {
-            const clampedOp = clampPenOpacity(rawOp);
-            lastSyncedPenOpacityRef.current = clampedOp;
-            const activeStyle = penStyleRef.current;
-            setPenOpacityByStyle((prev) => ({ ...prev, [activeStyle]: clampedOp }));
+          applyIncomingPenOptions(msg.payload);
+          return;
+        }
+        if (msg.type === 'VIEWPORT_SYNC') {
+          const { width, height } = msg.payload;
+          if (
+            typeof width === 'number' &&
+            typeof height === 'number' &&
+            Number.isFinite(width) &&
+            Number.isFinite(height) &&
+            width >= 100 &&
+            height >= 100
+          ) {
+            const nextVp = { width: Math.round(width), height: Math.round(height) };
+            presentViewportRef.current = nextVp;
+            setPresentViewport(nextVp);
+            try {
+              window.localStorage.setItem(PRESENT_VIEWPORT_STORAGE_KEY, JSON.stringify(nextVp));
+            } catch {
+              // ignore storage errors
+            }
           }
           return;
         }
@@ -5051,6 +5337,9 @@ export default function App() {
       // ?view=present: accepts separated channels with signature-based echo suppression
       if (msg.type === 'STATE_SNAPSHOT') {
         applyIncomingStateSnapshot(msg.payload, false);
+        sendPresentViewportIfKnown();
+      } else if (msg.type === 'REQUEST_VIEWPORT') {
+        sendPresentViewportIfKnown();
       } else if (msg.type === 'NAV_SYNC') {
         const p = msg.payload;
         const nextWbActive = Boolean(p.whiteboardActive);
@@ -5099,19 +5388,7 @@ export default function App() {
           }));
         }
       } else if (msg.type === 'PEN_SYNC') {
-        const rawW = msg.payload.penWidth;
-        if (typeof rawW === 'number' && Number.isFinite(rawW)) {
-          const clampedWidth = Math.max(0.5, Math.min(40, Math.round(rawW * 2) / 2));
-          lastSyncedPenWidthRef.current = clampedWidth;
-          setPenWidth(clampedWidth);
-        }
-        const rawOp = msg.payload.penOpacity;
-        if (typeof rawOp === 'number' && Number.isFinite(rawOp)) {
-          const clampedOp = clampPenOpacity(rawOp);
-          lastSyncedPenOpacityRef.current = clampedOp;
-          const activeStyle = penStyleRef.current;
-          setPenOpacityByStyle((prev) => ({ ...prev, [activeStyle]: clampedOp }));
-        }
+        applyIncomingPenOptions(msg.payload);
       } else if (msg.type === 'ANIM_SYNC') {
         lastSyncedAnimSigRef.current = buildAnimSyncSignature({
           animProgress: msg.payload.animProgress,
@@ -5168,6 +5445,14 @@ export default function App() {
     if (viewMode === 'present' || !isLocalhostOrigin()) {
       transport.postMessage({
         type: 'REQUEST_STATE',
+        senderId: senderIdRef.current,
+      } satisfies SyncMessage);
+    }
+    if (viewMode === 'present') {
+      sendPresentViewportIfKnown();
+    } else if (viewMode === 'admin') {
+      transport.postMessage({
+        type: 'REQUEST_VIEWPORT',
         senderId: senderIdRef.current,
       } satisfies SyncMessage);
     }
@@ -5263,9 +5548,9 @@ export default function App() {
     });
   }, [viewMode, animProgress, targetProgress, isInspectingKeyframe, safePostSyncMessage]);
 
-  // 4. VIDEO_SYNC: synchronized clean video playback state with signature-based echo suppression
+  // 4. VIDEO_SYNC: bidirectional synchronized clean video playback state with echo suppression
   useEffect(() => {
-    if (viewMode === 'present' || !syncChannelRef.current) return;
+    if (!syncChannelRef.current) return;
     const nextSig = buildVideoSyncSignature(videoState, videoFullscreen);
     if (nextSig === lastSyncedVideoSigRef.current) return;
     lastSyncedVideoSigRef.current = nextSig;
@@ -5274,22 +5559,46 @@ export default function App() {
       senderId: senderIdRef.current,
       payload: { videoState, videoFullscreen },
     });
-  }, [viewMode, videoState, videoFullscreen, safePostSyncMessage]);
+  }, [videoState, videoFullscreen, safePostSyncMessage]);
 
-  // 5. PEN_SYNC: bidirectional penWidth & penOpacity sync across PC Admin, ?view=present, and Mobile
+  // 5. PEN_SYNC: full bidirectional tool, shape, style, color, width, opacity, smoothing & shortcuts sync
   useEffect(() => {
     if (!syncChannelRef.current) return;
-    const widthChanged = Math.abs(penWidth - lastSyncedPenWidthRef.current) >= 0.001;
-    const opacityChanged = Math.abs(penOpacity - lastSyncedPenOpacityRef.current) >= 0.001;
-    if (!widthChanged && !opacityChanged) return;
-    lastSyncedPenWidthRef.current = penWidth;
-    lastSyncedPenOpacityRef.current = penOpacity;
+    const payload = {
+      activeTool,
+      drawingShape,
+      penStyle,
+      penColor,
+      penWidth,
+      penOpacity,
+      penOpacityByStyle,
+      penSmoothing,
+      favoritePenPrimary,
+      favoritePenSecondary,
+      shortcuts,
+    };
+    const nextSig = buildPenSyncSignature(payload);
+    if (nextSig === lastSyncedPenSigRef.current) return;
+    lastSyncedPenSigRef.current = nextSig;
     safePostSyncMessage({
       type: 'PEN_SYNC',
       senderId: senderIdRef.current,
-      payload: { penWidth, penOpacity },
+      payload,
     });
-  }, [penWidth, penOpacity, safePostSyncMessage]);
+  }, [
+    activeTool,
+    drawingShape,
+    penStyle,
+    penColor,
+    penWidth,
+    penOpacity,
+    penOpacityByStyle,
+    penSmoothing,
+    favoritePenPrimary,
+    favoritePenSecondary,
+    shortcuts,
+    safePostSyncMessage,
+  ]);
 
   const handleOpenPresentWindow = useCallback(() => {
     const url = new URL(window.location.href);
@@ -5366,6 +5675,7 @@ export default function App() {
             selectedElementId={null}
             allowAnnotationInput={activeTool !== 'none'}
             showAnnotations={true}
+            onViewportResize={handleReportPresentViewport}
             videoControls={videoControls}
             isPrimaryVideoStage={false}
             onWheelNavigate={handleWheelNavigate}
@@ -5708,6 +6018,7 @@ export default function App() {
                     onDeleteWhiteboardPage={handleDeleteWhiteboardPage}
                     onToggleWhiteboardAutoSave={handleToggleWhiteboardAutoSave}
                     onUpdateSlide={handleUpdateCurrentSlide}
+                    presentViewport={presentViewport}
                   />
                 ) : (
                 <AdminPanel
@@ -5887,6 +6198,7 @@ export default function App() {
                   onConfigurePin={handleConfigureAdminPin}
                   canSwitchToTabletMode={viewMode === 'admin' && viewportInfo.isCompactOrCoarse && forceDesktopAdmin}
                   onSwitchToTabletMode={() => setForceDesktopAdmin(false)}
+                  presentViewport={presentViewport}
                 />
                 )}
               </div>
@@ -5939,6 +6251,7 @@ export default function App() {
                   selectedElementId={null}
                   allowAnnotationInput={true}
                   showAnnotations={true}
+                  onViewportResize={handleReportPresentViewport}
                   videoControls={videoControls}
                   isPrimaryVideoStage={!videoFullscreen}
                   onCommitStroke={handleCommitStroke}
