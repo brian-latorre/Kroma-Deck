@@ -89,6 +89,7 @@ import { CanvasStage } from './CanvasStage';
 import { ManimEditorSection } from './ManimEditorSection';
 import { NumericScrubInput } from './NumericScrubInput';
 import { DEFAULT_SCENE_3D_CONFIG } from './Scene3DRenderer';
+import { SvgInspectorSection } from './SvgInspectorSection';
 
 export type EditDrawerTab = 'insert' | 'inspector' | 'ai-json';
 
@@ -1837,21 +1838,14 @@ export const EditModeDrawer: React.FC<EditModeDrawerProps> = ({
                         ))}
                       </div>
                     </div>
-                    <div>
-                      <label className={labelCls}>
-                        Código SVG (soporta &lt;defs&gt;, gradientes y filtros)
-                      </label>
-                      <textarea
-                        rows={8}
-                        spellCheck={false}
-                        value={selectedCustomEl.svg ?? ''}
-                        onKeyDown={stopKeys}
-                        onChange={(e) =>
-                          updateCustomElement(selectedCustomEl.id, { svg: e.target.value })
-                        }
-                        className="w-full px-2 py-1.5 text-[11px] font-mono rounded-md border border-neutral-200 dark:border-neutral-800 bg-neutral-950 text-neutral-100"
-                      />
-                    </div>
+                    <SvgInspectorSection
+                      key={selectedCustomEl.id}
+                      svgMarkup={selectedCustomEl.svg ?? ''}
+                      elementLabel={selectedCustomEl.label || selectedCustomEl.title || 'grafico-svg'}
+                      onChangeSvg={(nextSvg) =>
+                        updateCustomElement(selectedCustomEl.id, { svg: nextSvg })
+                      }
+                    />
                   </div>
                 )}
 
